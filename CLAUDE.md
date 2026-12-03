@@ -54,6 +54,9 @@ CAN-бус ридер и приборная панель на **ESP32-S3** с **
 .\build.ps1 compile            # проверка сборки
 .\build.ps1 flash -Port COM5   # прошить и открыть монитор
 .\build.ps1 chipinfo           # размер flash / PSRAM
+.\build.ps1 ota                # по Wi-Fi (P1: «Настройки» → ОБНОВЛЕНИЕ, сеть P1-update)
+.\console\build.ps1 ota        # пульт по Wi-Fi (сеть P2-update), см. docs/console.md, шаг 5
+.\tools\ota_all.ps1            # обе платы по Wi-Fi (на P1 «ОБНОВЛЕНИЕ» → ОБА)
 ```
 Протокол первого запуска платы (порт, chipinfo, вывод монитора, настройки Arduino IDE) — [`docs/first_run.md`](docs/first_run.md).
 `build.ps1` должен оставаться в **UTF-8 с BOM**, иначе Windows PowerShell 5.1 ломает кириллицу.

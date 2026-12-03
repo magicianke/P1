@@ -6,7 +6,8 @@
 namespace input {
 
 // Boot — следующий экран (BOOT или «Домой» на пульте), Back — назад (кнопка 1 пульта).
-enum class Event : uint8_t { None, Up, Down, Left, Right, Enter, Back, Boot };
+// EncCw / EncCcw — щелчок энкодера по / против часовой (одно событие на щелчок).
+enum class Event : uint8_t { None, Up, Down, Left, Right, Enter, Back, Boot, EncCw, EncCcw };
 
 void begin();
 

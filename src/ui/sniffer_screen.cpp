@@ -79,8 +79,10 @@ void snifferLoop(input::Event ev) {
   uint32_t now = millis();
   badgeLoop(tft.width() - kBadgeW, kRowH + 2, kBadgeW, kRowH);
 
-  // RIGHT — следующая страница, LEFT — предыдущая
-  int step = ev == input::Event::Right ? 1 : ev == input::Event::Left ? -1 : 0;
+  // RIGHT или энкодер по часовой — следующая страница, LEFT или против — предыдущая
+  int step = ev == input::Event::Right || ev == input::Event::EncCw   ? 1
+             : ev == input::Event::Left || ev == input::Event::EncCcw ? -1
+                                                                        : 0;
 
   if (step == 0 && !s_redraw && now - lastDraw < kRefreshMs) return;
   lastDraw = now;

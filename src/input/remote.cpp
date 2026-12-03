@@ -64,6 +64,14 @@ void onRecv(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
   if (xQueueSend(s_queue, &p, 0) != pdTRUE) s_overflow = s_overflow + 1;
 }
 
+// Отправка команд пульту
+uint16_t s_txSeq;
+volatile bool s_lastTxOk = true;
+
+void onSent(const esp_now_send_info_t*, esp_now_send_status_t status) {
+  s_lastTxOk = status == ESP_NOW_SEND_SUCCESS;
+}
+
 Event keyEvent(uint8_t key) {
   switch (key) {
     case p1proto::kUp: return Event::Up;
@@ -109,9 +117,8 @@ void handle(const p1proto::Packet& p, uint32_t now) {
       break;
     }
     case p1proto::kTypeEncoder: {
-      // По часовой — вперёд (вправо), против — назад
       int n = p.b;
-      Event ev = n > 0 ? Event::Right : Event::Left;
+      Event ev = n > 0 ? Event::EncCw : Event::EncCcw;
       for (int i = n > 0 ? n : -n; i > 0; i--) push(ev);
       break;
     }
@@ -137,9 +144,28 @@ bool begin() {
   if (esp_wifi_set_channel(cfg::kRemoteChannel, WIFI_SECOND_CHAN_NONE) != ESP_OK) return false;
   if (esp_now_init() != ESP_OK) return false;
   if (esp_now_register_recv_cb(onRecv) != ESP_OK) return false;
+  esp_now_register_send_cb(onSent);
+
+  // Пульт — адресат команд для Teyes
+  esp_now_peer_info_t peer{};
+  memcpy(peer.peer_addr, cfg::kRemoteMac, 6);
+  peer.channel = cfg::kRemoteChannel;
+  peer.ifidx = WIFI_IF_STA;
+  peer.encrypt = false;
+  if (esp_now_add_peer(&peer) != ESP_OK) return false;
+
   s_running = true;
   return true;
 }
+
+bool sendCommand(uint8_t cmd, int8_t steps) {
+  if (!s_running) return false;
+  p1proto::Packet p{p1proto::kMagic0, p1proto::kMagic1, p1proto::kVersion,
+                    p1proto::kTypeCommand, ++s_txSeq, cmd, steps};
+  return esp_now_send(cfg::kRemoteMac, reinterpret_cast<const uint8_t*>(&p), sizeof p) == ESP_OK;
+}
+
+bool lastTxOk() { return s_lastTxOk; }
 
 Event poll(uint32_t now) {
   p1proto::Packet p;

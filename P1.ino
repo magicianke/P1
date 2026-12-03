@@ -7,13 +7,19 @@
 #include "src/can/twai_bus.h"
 #include "src/input/buttons.h"
 #include "src/input/remote.h"
+#include "src/net/ota_update.h"
+#include "src/ui/controls_screen.h"
 #include "src/ui/dash_screen.h"
 #include "src/ui/input_badge.h"
 #include "src/ui/display.h"
 #include "src/ui/sniffer_screen.h"
 
-// Экраны по кругу кнопкой BOOT или «Домой» на пульте; «Назад» на пульте — к приборке. Первый — приборка.
-static bool s_snifferShown = false;
+// Экраны по кругу (приборка → сниффер → управление) кнопкой BOOT или «Домой» на пульте;
+// «Назад» на пульте — к приборке. Первый — приборка.
+enum class Screen : uint8_t { Dash, Sniffer, Controls };
+static constexpr Screen kNextScreen[] = {Screen::Sniffer, Screen::Controls, Screen::Dash};
+static constexpr const char* kScreenName[] = {"dash", "sniffer", "controls"};
+static Screen s_screen = Screen::Dash;
 
 // Диагностика подсветки (cfg::kTftBlDiag): только GPIO9, без дисплея и CAN.
 // Остальные пины H5 остаются входами. Из этого режима не выходим.
@@ -50,6 +56,7 @@ void setup() {
   input::begin();
   ui::badgeBegin();
   ui::dashBegin();
+  ui::controlsBegin();
   ui::snifferBegin();
   ui::dashEnter();
 }
@@ -81,15 +88,23 @@ static void serialHeartbeat() {
 void loop() {
   input::Event ev = input::poll();
   ui::badgeEvent(ev);
-  if (ev == input::Event::Boot || (ev == input::Event::Back && s_snifferShown)) {
-    s_snifferShown = ev == input::Event::Boot ? !s_snifferShown : false;
-    if (s_snifferShown) ui::snifferEnter();
-    else ui::dashEnter();
-    Serial.printf("# P1 screen: %s\n", s_snifferShown ? "sniffer" : "dash");
+  if (ev == input::Event::Boot || (ev == input::Event::Back && s_screen != Screen::Dash)) {
+    s_screen = ev == input::Event::Boot ? kNextScreen[(int)s_screen] : Screen::Dash;
+    switch (s_screen) {
+      case Screen::Dash: ui::dashEnter(); break;
+      case Screen::Sniffer: ui::snifferEnter(); break;
+      case Screen::Controls: ui::controlsEnter(); break;
+    }
+    Serial.printf("# P1 screen: %s\n", kScreenName[(int)s_screen]);
     ev = input::Event::None;
   }
-  if (s_snifferShown) ui::snifferLoop(ev);
-  else ui::dashLoop();
+  switch (s_screen) {
+    case Screen::Dash: ui::dashLoop(ev); break;
+    case Screen::Sniffer: ui::snifferLoop(ev); break;
+    case Screen::Controls: ui::controlsLoop(ev); break;
+  }
+  ui::controlsService();
+  ota::loop();  // обновление по Wi-Fi, если включено на плитке «ОБНОВЛЕНИЕ»
   serialHeartbeat();
   vTaskDelay(pdMS_TO_TICKS(10));
 }

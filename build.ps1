@@ -4,11 +4,14 @@
 #   .\build.ps1 monitor [-Port COM5]
 #   .\build.ps1 flash   [-Port COM5]   # upload + monitor
 #   .\build.ps1 chipinfo [-Port COM5]  # узнать размер flash и наличие PSRAM
+#   .\build.ps1 ota                    # по Wi-Fi: на P1 «Настройки» → «ОБНОВЛЕНИЕ» → P1 → OK,
+#                                      # ноутбук подключить к сети P1-update, затем эта команда
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('compile', 'upload', 'monitor', 'flash', 'chipinfo')]
+    [ValidateSet('compile', 'upload', 'monitor', 'flash', 'chipinfo', 'ota')]
     [string]$Action = 'compile',
-    [string]$Port
+    [string]$Port,
+    [string]$Ip = '192.168.4.1'   # адрес платы в её точке доступа (для ota)
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,6 +60,19 @@ switch ($Action) {
         $esptool = Get-ChildItem "$env:LOCALAPPDATA\Arduino15\packages\esp32\tools\esptool_py" -Recurse -Filter esptool.exe |
             Sort-Object { [version]$_.Directory.Name } | Select-Object -Last 1
         & $esptool.FullName --port (Resolve-Port) flash-id
+    }
+    'ota' {
+        & $Cli compile --fqbn $Fqbn --build-path $BuildDir $Sketch
+        if ($LASTEXITCODE -ne 0) { break }
+        $bin = Join-Path $BuildDir 'P1.ino.bin'
+        # Плата в режиме обновления? (страница загрузки на её точке доступа)
+        & curl.exe -s -o NUL --max-time 5 "http://$Ip/"
+        if ($LASTEXITCODE -ne 0) {
+            throw "P1 не отвечает на http://$Ip/. Включите на P1 «Настройки» → «ОБНОВЛЕНИЕ» → P1 → OK и подключите ноутбук к Wi-Fi P1-update"
+        }
+        Write-Host "Отправляю $bin ($([math]::Round((Get-Item $bin).Length / 1KB)) КБ) на http://$Ip/ ..."
+        # dev=P1: пульт такую прошивку не примет
+        & curl.exe -s --show-error --max-time 180 -F "firmware=@$bin" "http://$Ip/update?dev=P1"
     }
 }
 exit $LASTEXITCODE

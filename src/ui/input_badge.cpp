@@ -41,6 +41,14 @@ static void drawIcon(input::Event ev, int x, int y, int s) {
     case input::Event::Down: s_spr.fillTriangle(cx, b, l, t, r, t, kIconColor); break;
     case input::Event::Left: s_spr.fillTriangle(l, cy, r, t, r, b, kIconColor); break;
     case input::Event::Right: s_spr.fillTriangle(r, cy, l, t, l, b, kIconColor); break;
+    case input::Event::EncCw:  // энкодер: стрелка вправо/влево с чертой
+      s_spr.fillTriangle(r, cy, cx, t, cx, b, kIconColor);
+      s_spr.fillRect(l, t, s / 8 + 1, b - t, kIconColor);
+      break;
+    case input::Event::EncCcw:
+      s_spr.fillTriangle(l, cy, cx, t, cx, b, kIconColor);
+      s_spr.fillRect(r - s / 8 - 1, t, s / 8 + 1, b - t, kIconColor);
+      break;
     case input::Event::Enter:
       s_spr.fillCircle(cx, cy, s / 2 - m, kIconColor);
       break;
@@ -76,8 +84,20 @@ void badgeLoop(int16_t x, int16_t y, int16_t w, int16_t h) {
   const int sq = h < w ? h : w;
   if (link) {
     const uint16_t c = link == 1 ? TFT_RED : link == 3 ? kOkColor : kDimColor;
-    const int rad = sq / 6 > 2 ? sq / 6 : 2;
-    s_spr.fillCircle(rad + 2, h / 2, rad, c);
+    if (h >= 28 && w - sq >= 100) {
+      // Крупная плашка «ПУЛЬТ»: залита зелёным, когда пульт управляет экраном
+      const int pw = w - sq - 6;
+      if (link == 3) s_spr.fillRoundRect(0, 0, pw, h, h / 2, c);
+      else s_spr.drawRoundRect(0, 0, pw, h, h / 2, c);
+      s_spr.setFont(&fonts::efontKR_24_b);
+      s_spr.setTextSize(1);
+      s_spr.setTextDatum(textdatum_t::middle_center);
+      s_spr.setTextColor(link == 3 ? TFT_BLACK : c);
+      s_spr.drawString("ПУЛЬТ", pw / 2, h / 2 + 1);
+    } else {
+      const int rad = sq / 6 > 2 ? sq / 6 : 2;
+      s_spr.fillCircle(rad + 2, h / 2, rad, c);
+    }
   }
   if (showEv) drawIcon(s_ev, w - sq, (h - sq) / 2, sq);
   s_spr.pushSprite(x, y);

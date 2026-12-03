@@ -77,7 +77,8 @@ constexpr bool kControlsConnected = false;
 constexpr bool kJoyActiveLow = true;
 
 // --- Пульт в монетнице (console/, docs/console.md): события джойстика по ESP-NOW ---
-// Включает Wi-Fi STA (без подключения к сети) только ради приёма ESP-NOW. В эфир P1 ничего не шлёт.
+// Включает Wi-Fi STA (без подключения к сети) ради ESP-NOW. В эфир P1 шлёт только команды
+// для Teyes и пульта с экрана «Настройки» (пульт исполняет их по USB HID), и только по действию пользователя.
 constexpr bool kRemoteEnabled = true;
 // Канал Wi-Fi: должен совпадать с cfg::kEspNowChannel в console/src/board_config.h.
 constexpr uint8_t kRemoteChannel = 1;
@@ -91,6 +92,23 @@ constexpr uint32_t kRemoteRepeatPeriodMs = 150;
 constexpr uint32_t kRemoteHoldMaxMs = 5000;
 // Сколько показывать значок последнего события ввода в углу экрана (ui/input_badge), мс.
 constexpr uint32_t kBadgeShowMs = 1000;
+// Демо модельки на приборке: нажатие джойстика по кругу — открыта водительская дверь,
+// пассажирская, пятая дверь, выкл. Для проверки вида без машины; в машине можно выключить.
+constexpr bool kCarDemo = true;
+
+// --- Яркость подсветки P1 (экран «Настройки», плитка «ЯРКОСТЬ P1»), % ---
+// Минимум не 0: экран не должен погаснуть совсем, иначе его не найти ночью.
+constexpr uint8_t kBrightMinPct = 5;
+constexpr uint8_t kBrightStepPct = 5;      // за щелчок энкодера
+constexpr uint8_t kBrightDefaultPct = 100;
+// Сохранение в NVS через столько мс после последнего изменения (бережём flash).
+constexpr uint32_t kBrightSaveMs = 2000;
+
+// --- Обновление прошивки по Wi-Fi (src/net/ota_update, плитка «ОБНОВЛЕНИЕ» в настройках) ---
+// Точка доступа P1 на время обновления; ноутбук подключается к ней, затем .\build.ps1 ota.
+constexpr const char* kOtaSsid = "P1-update";
+constexpr const char* kOtaPassword = "subaru-gh-ota";  // WPA2, не короче 8 символов
+constexpr uint32_t kOtaTimeoutMs = 10 * 60 * 1000;     // выключить, если загрузка не началась
 
 // Дамп всех кадров CAN в Serial в формате candump -L (читается SavvyCAN / can-utils)
 constexpr bool kSerialDump = true;
