@@ -3,6 +3,7 @@
 #include "../can/twai_bus.h"
 #include "../input/buttons.h"
 #include "display.h"
+#include "input_badge.h"
 
 namespace ui {
 
@@ -19,6 +20,9 @@ static bool s_redraw = true;  // перерисовать сразу (после
 
 static int rowsPerPage() { return (tft.height() - kHeaderH) / kRowH; }
 
+// Правый край второй строки заголовка занят индикатором ввода (ui/input_badge)
+static constexpr int kBadgeW = 100;
+
 static void drawHeader(const canbus::Stats& st, size_t ids, int pages) {
   s_row.fillSprite(TFT_NAVY);
   s_row.setTextColor(st.running ? TFT_GREEN : TFT_RED);
@@ -34,7 +38,9 @@ static void drawHeader(const canbus::Stats& st, size_t ids, int pages) {
   s_row.setCursor(4, 1);
   s_row.printf("miss:%lu err:%lu drop:%lu", (unsigned long)st.rx_missed,
                (unsigned long)st.bus_errors, (unsigned long)st.serial_dropped);
+  tft.setClipRect(0, kRowH + 2, tft.width() - kBadgeW, kRowH);
   s_row.pushSprite(0, kRowH + 2);
+  tft.clearClipRect();
 }
 
 static void drawEntry(const canbus::IdEntry& e, uint32_t now) {
@@ -71,6 +77,7 @@ void snifferEnter() {
 void snifferLoop(input::Event ev) {
   static uint32_t lastDraw;
   uint32_t now = millis();
+  badgeLoop(tft.width() - kBadgeW, kRowH + 2, kBadgeW, kRowH);
 
   // RIGHT — следующая страница, LEFT — предыдущая
   int step = ev == input::Event::Right ? 1 : ev == input::Event::Left ? -1 : 0;

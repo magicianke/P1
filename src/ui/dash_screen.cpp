@@ -3,6 +3,7 @@
 #include "../can/signals.h"
 #include "../can/twai_bus.h"
 #include "display.h"
+#include "input_badge.h"
 
 namespace ui {
 
@@ -158,12 +159,15 @@ void dashBegin() {
 
 void dashEnter() {
   tft.fillScreen(TFT_BLACK);
+  badgeInvalidate();
   for (Widget* wd : kWidgets) wd->drawn = false;
 }
 
 void dashLoop() {
   static uint32_t lastDraw;
   uint32_t now = millis();
+  // Индикатор ввода — справа внизу, под селектором (область свободна)
+  badgeLoop(380, 248, 100, 64);
   // Первый проход после dashEnter() — сразу, дальше не чаще kRefreshMs
   if (s_rpm.drawn && now - lastDraw < kRefreshMs) return;
   lastDraw = now;

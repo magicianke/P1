@@ -1,8 +1,10 @@
 #include "buttons.h"
 
 #include <Arduino.h>
+#include <WiFi.h>
 
 #include "../board_config.h"
+#include "remote.h"
 
 namespace input {
 
@@ -37,6 +39,12 @@ void begin() {
     add(pins::kJoyEnter, cfg::kJoyActiveLow, Event::Enter);
   }
   add(pins::kBootButton, true, Event::Boot);
+
+  if (cfg::kRemoteEnabled) {
+    bool ok = remote::begin();
+    Serial.printf("# P1 remote: ESP-NOW %s, ch%u, MAC P1 %s\n", ok ? "ok" : "FAILED",
+                  cfg::kRemoteChannel, WiFi.macAddress().c_str());
+  }
 }
 
 Event poll() {
@@ -52,7 +60,7 @@ Event poll() {
       if (pressed) return b.event;
     }
   }
-  return Event::None;
+  return cfg::kRemoteEnabled ? remote::poll(now) : Event::None;
 }
 
 }  // namespace input

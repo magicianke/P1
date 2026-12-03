@@ -76,6 +76,22 @@ constexpr bool kControlsConnected = false;
 // (INPUT_PULLUP), false — на +3.3 В (INPUT_PULLDOWN). Проверить на железе.
 constexpr bool kJoyActiveLow = true;
 
+// --- Пульт в монетнице (console/, docs/console.md): события джойстика по ESP-NOW ---
+// Включает Wi-Fi STA (без подключения к сети) только ради приёма ESP-NOW. В эфир P1 ничего не шлёт.
+constexpr bool kRemoteEnabled = true;
+// Канал Wi-Fi: должен совпадать с cfg::kEspNowChannel в console/src/board_config.h.
+constexpr uint8_t kRemoteChannel = 1;
+// MAC пульта: пакеты с других адресов отбрасываются. Все FF — принимать от любого.
+// c4:9e:7e:07:2a:54 — пульт, проверено esptool 2026-12-02 (docs/console.md).
+constexpr uint8_t kRemoteMac[6] = {0xC4, 0x9E, 0x7E, 0x07, 0x2A, 0x54};
+// Автоповтор направления, пока его держат на пульте: задержка и период, мс.
+constexpr uint32_t kRemoteRepeatDelayMs = 400;
+constexpr uint32_t kRemoteRepeatPeriodMs = 150;
+// Если «отпущено» потерялось в эфире — автоповтор прекращается через столько мс удержания.
+constexpr uint32_t kRemoteHoldMaxMs = 5000;
+// Сколько показывать значок последнего события ввода в углу экрана (ui/input_badge), мс.
+constexpr uint32_t kBadgeShowMs = 1000;
+
 // Дамп всех кадров CAN в Serial в формате candump -L (читается SavvyCAN / can-utils)
 constexpr bool kSerialDump = true;
 // Период строки "# P1 alive ..." в Serial (комментарий, не кадр candump)

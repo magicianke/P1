@@ -1,11 +1,12 @@
 #pragma once
 #include <stdint.h>
 
-// Кнопки управления: джойстик на H1 (если запаян) и BOOT на DevKit.
+// Кнопки управления: джойстик на H1 (если запаян), BOOT на DevKit и пульт в монетнице по ESP-NOW.
 // Опрос неблокирующий, вызывать из loop() не реже ~50 раз в секунду.
 namespace input {
 
-enum class Event : uint8_t { None, Up, Down, Left, Right, Enter, Boot };
+// Boot — следующий экран (BOOT или «Домой» на пульте), Back — назад (кнопка 1 пульта).
+enum class Event : uint8_t { None, Up, Down, Left, Right, Enter, Back, Boot };
 
 void begin();
 

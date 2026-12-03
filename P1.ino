@@ -1,14 +1,18 @@
 // CAN-ридер для Subaru Impreza GH 2.0 / 4EAT TZ1
 // Этап 1: дисплей, приборка и сниффер CAN (только прослушивание)
 
+#include <WiFi.h>
+
 #include "src/board_config.h"
 #include "src/can/twai_bus.h"
 #include "src/input/buttons.h"
+#include "src/input/remote.h"
 #include "src/ui/dash_screen.h"
+#include "src/ui/input_badge.h"
 #include "src/ui/display.h"
 #include "src/ui/sniffer_screen.h"
 
-// Экраны по кругу кнопкой BOOT (пока джойстик на H1 не подключён). Первый — приборка.
+// Экраны по кругу кнопкой BOOT или «Домой» на пульте; «Назад» на пульте — к приборке. Первый — приборка.
 static bool s_snifferShown = false;
 
 // Диагностика подсветки (cfg::kTftBlDiag): только GPIO9, без дисплея и CAN.
@@ -44,6 +48,7 @@ void setup() {
     }
   }
   input::begin();
+  ui::badgeBegin();
   ui::dashBegin();
   ui::snifferBegin();
   ui::dashEnter();
@@ -57,18 +62,27 @@ static void serialHeartbeat() {
   if (now - last < cfg::kAliveMs) return;
   last = now;
   canbus::Stats st = canbus::stats();
-  char line[96];
+  char line[160];
   int n = snprintf(line, sizeof(line), "# P1 alive %lus rx:%lu fr/s:%lu miss:%lu err:%lu drop:%lu\n",
                    (unsigned long)(now / 1000), (unsigned long)st.rx_total,
                    (unsigned long)st.rx_per_sec, (unsigned long)st.rx_missed,
                    (unsigned long)st.bus_errors, (unsigned long)st.serial_dropped);
   if (Serial.availableForWrite() >= n) Serial.write(line, n);
+  if (!cfg::kRemoteEnabled) return;
+  // Пульт: MAC P1 повторяется, т.к. строка из setup() теряется, пока порт USB не открыт
+  remote::Stats rs = remote::stats();
+  n = snprintf(line, sizeof(line), "# P1 remote %s %s rx:%lu lost:%lu dup:%lu rej:%lu ovf:%lu MAC %s\n",
+               rs.running ? "on" : "FAILED", rs.active ? "active" : "idle", (unsigned long)rs.rx,
+               (unsigned long)rs.lost, (unsigned long)rs.dup, (unsigned long)rs.rejected,
+               (unsigned long)rs.overflow, WiFi.macAddress().c_str());
+  if (Serial.availableForWrite() >= n) Serial.write(line, n);
 }
 
 void loop() {
   input::Event ev = input::poll();
-  if (ev == input::Event::Boot) {
-    s_snifferShown = !s_snifferShown;
+  ui::badgeEvent(ev);
+  if (ev == input::Event::Boot || (ev == input::Event::Back && s_snifferShown)) {
+    s_snifferShown = ev == input::Event::Boot ? !s_snifferShown : false;
     if (s_snifferShown) ui::snifferEnter();
     else ui::dashEnter();
     Serial.printf("# P1 screen: %s\n", s_snifferShown ? "sniffer" : "dash");
