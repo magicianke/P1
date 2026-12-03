@@ -12,6 +12,7 @@
 //   Consumer: Vol+ 0xE9, Vol− 0xEA, Mute 0xE2, Next 0xB5, Prev 0xB6, Play/Pause 0xCD,
 //             AC Home 0x223 (Android KEYCODE_HOME), AC Back 0x224 (Android KEYCODE_BACK),
 //             Menu 0x40, Search 0x221.
+//             Brightness+ 0x6F, Brightness− 0x70.
 #pragma once
 #include <stdint.h>
 
@@ -52,6 +53,17 @@ constexpr Action kEncCcw      = Cc(0xEA, "ГРОМК-");
 // Энкодер при зажатом нажатии джойстика.
 constexpr Action kPushEncCw   = Cc(0xB5, "ТРЕК>>");
 constexpr Action kPushEncCcw  = Cc(0xB6, "<<ТРЕК");
+
+// --- Команды с экрана P1 (плитки «ЯРКОСТЬ TEYES» / «ГРОМКОСТЬ TEYES», шаг = щелчок энкодера) ---
+// Brightness Increment / Decrement (consumer 0x6F / 0x70): в Android — KEYCODE_BRIGHTNESS_UP / DOWN.
+// На Teyes CC3L не проверено: если не сработает — искать альтернативу в режиме сниффера.
+constexpr Action kTeyesBrightUp   = Cc(0x6F, "ЯРК+");
+constexpr Action kTeyesBrightDown = Cc(0x70, "ЯРК-");
+constexpr Action kTeyesVolUp      = kEncCw;
+constexpr Action kTeyesVolDown    = kEncCcw;
+constexpr Action kTeyesTrackNext  = kPushEncCw;
+constexpr Action kTeyesTrackPrev  = kPushEncCcw;
+constexpr Action kTeyesMute       = Cc(0xE2, "ЗВУК");
 
 // --- Режим P1 (экран на козырьке, ESP-NOW). Логика удержаний та же, что для Teyes:
 // направления — нажато/отпущено, нажатие и кнопки — одиночный «клик».

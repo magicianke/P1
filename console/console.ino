@@ -14,6 +14,7 @@
 #include "src/hid_out.h"
 #include "src/input.h"
 #include "src/keymap.h"
+#include "src/ota_update.h"
 #include "src/p1_link.h"
 
 namespace {
@@ -27,8 +28,8 @@ Mode s_mode = Mode::Teyes;
 
 // --- Журнал отправленного (для экрана и сниффера) ---
 struct Sent {
-    char big[16];    // крупно на основном экране
-    char line[24];   // строка сниффера
+    char big[24];    // крупно на основном экране
+    char line[40];   // строка сниффера (кириллица в UTF-8 — 2 байта на букву)
     bool ok;         // false — не ушло (нет USB / ошибка ESP-NOW)
     uint32_t ms;
 };
@@ -75,7 +76,7 @@ void hidSend(const keymap::Action& a, How how) {
     if (a.kind == keymap::Kind::None) return;
     const bool ok = how == How::Press ? hid_out::press(a) : how == How::Release ? hid_out::release(a) : hid_out::tap(a);
     const char sign = how == How::Press ? '+' : how == How::Release ? '-' : '*';
-    char line[24];
+    char line[40];
     snprintf(line, sizeof line, "%s %04X%c%s", a.kind == keymap::Kind::Key ? "KB" : "CC", a.code, sign, a.name);
     record(a.name, line, ok);
 }
@@ -85,7 +86,7 @@ void p1Key(input::Key k, p1proto::KeyState st) {
     const keymap::P1Action& a = keymap::kP1Keys[k];
     const bool ok = p1_link::sendKey(static_cast<p1proto::Key>(a.key), st);
     const char sign = st == p1proto::kPress ? '+' : st == p1proto::kRelease ? '-' : '*';
-    char line[24];
+    char line[40];
     snprintf(line, sizeof line, "P1 K%u%c%s #%u", a.key, sign, a.name, p1_link::lastSeq());
     record(a.name, line, ok);
 }
@@ -95,10 +96,71 @@ void p1FlushEncoder() {
     const int8_t d = static_cast<int8_t>(constrain(s_p1EncPending, -127, 127));
     s_p1EncPending = 0;
     const bool ok = p1_link::sendEncoder(d, s_p1EncPush);
-    char big[16], line[24];
+    char big[24], line[40];
     snprintf(big, sizeof big, "ЭНК%s %+d", s_p1EncPush ? "*" : "", d);
     snprintf(line, sizeof line, "P1 E%+d%s #%u", d, s_p1EncPush ? " наж" : "", p1_link::lastSeq());
     record(big, line, ok);
+}
+
+// ---------- Обновление прошивки по Wi-Fi ----------
+void startOta(const char* why) {
+    const ota::Config c{cfg::kOtaSsid, cfg::kOtaPassword, cfg::kEspNowChannel, "P2", cfg::kOtaTimeoutMs};
+    const bool ok = ota::start(c);
+    Serial.printf("[%9.3f] OTA (%s): %s, Wi-Fi %s, http://192.168.4.1/\n", millis() / 1000.0f, why,
+                  ok ? "ждёт прошивку" : "НЕ запустился", cfg::kOtaSsid);
+    s_dirty = true;
+}
+
+// Экран режима обновления: крупно что происходит, ниже сеть
+void drawOta() {
+    oled.setDrawColor(1);
+    oled.drawBox(0, 0, 128, 22);
+    oled.setDrawColor(0);
+    oled.setFont(u8g2_font_10x20_t_cyrillic);
+    const char* title = "ОБНОВЛЕНИЕ";
+    oled.drawUTF8((128 - oled.getUTF8Width(title)) / 2, 18, title);
+    oled.setDrawColor(1);
+    oled.setFont(u8g2_font_6x12_t_cyrillic);
+    char line[32];
+    switch (ota::state()) {
+        case ota::State::Waiting: snprintf(line, sizeof line, "Wi-Fi %s", cfg::kOtaSsid); break;
+        case ota::State::Receiving: snprintf(line, sizeof line, "принято %lu КБ", (unsigned long)(ota::receivedBytes() / 1024)); break;
+        case ota::State::Done: snprintf(line, sizeof line, "готово, перезагрузка"); break;
+        case ota::State::Error: snprintf(line, sizeof line, "ош.: %s", ota::lastError()); break;
+        default: line[0] = 0; break;
+    }
+    oled.drawUTF8(0, 38, line);
+    oled.drawUTF8(0, 52, "192.168.4.1");
+    oled.drawUTF8(0, 64, "build.ps1 ota");
+}
+
+// ---------- Команды с экрана P1 → магнитола (USB HID) ----------
+void handleP1Commands() {
+    p1proto::Command cmd;
+    int8_t steps;
+    while (p1_link::pollCommand(cmd, steps)) {
+        if (cmd == p1proto::kCmdConsoleOta) {
+            startOta("с экрана P1");
+            continue;
+        }
+        if (steps == 0) continue;
+        const bool up = steps > 0;
+        const keymap::Action* a = nullptr;
+        if (cmd == p1proto::kCmdTeyesBrightness) a = up ? &keymap::kTeyesBrightUp : &keymap::kTeyesBrightDown;
+        else if (cmd == p1proto::kCmdTeyesVolume) a = up ? &keymap::kTeyesVolUp : &keymap::kTeyesVolDown;
+        else if (cmd == p1proto::kCmdTeyesTrack) a = up ? &keymap::kTeyesTrackNext : &keymap::kTeyesTrackPrev;
+        else if (cmd == p1proto::kCmdTeyesMute) a = &keymap::kTeyesMute;
+        if (!a) continue;
+        // Шаг = одно нажатие; ограничение — чтобы сбойный пакет не «выкрутил» всё сразу.
+        // Звук — всегда одно нажатие (переключатель).
+        const int n = cmd == p1proto::kCmdTeyesMute ? 1 : min(abs(static_cast<int>(steps)), 10);
+        bool ok = true;
+        for (int i = 0; i < n; ++i) ok = hid_out::tap(*a) && ok;
+        char big[24], line[40];
+        snprintf(big, sizeof big, "%s x%d", a->name, n);
+        snprintf(line, sizeof line, "P1>CC %04X x%d %s", a->code, n, a->name);
+        record(big, line, ok);
+    }
 }
 
 // ---------- Общая логика ----------
@@ -263,7 +325,8 @@ void drawSniffer() {
 void draw() {
     oled.clearBuffer();
     oled.setFontMode(1);
-    s_sniffer ? drawSniffer() : drawNormal();
+    if (ota::state() != ota::State::Off) drawOta();
+    else s_sniffer ? drawSniffer() : drawNormal();
     oled.sendBuffer();
 }
 
@@ -304,6 +367,9 @@ void setup() {
     setMode(saved == 1 ? Mode::P1 : Mode::Teyes, false);
 
     input::begin();
+
+    // Кнопки 1+2 зажаты при включении — режим обновления (запасной способ, если P1 недоступен)
+    if (digitalRead(cfg::kPinBtn1) == LOW && digitalRead(cfg::kPinBtn2) == LOW) startOta("кнопки 1+2 при включении");
 }
 
 void loop() {
@@ -311,9 +377,14 @@ void loop() {
     static bool lastUsb = false;
 
     input::Event ev;
-    while (input::poll(ev)) handleEvent(ev);
+    // Во время обновления ввод не обрабатываем: зажатые при включении кнопки 1+2
+    // не должны сработать как долгие нажатия (сниффер, смена режима)
+    const bool otaOn = ota::state() != ota::State::Off;
+    while (input::poll(ev)) if (!otaOn) handleEvent(ev);
+    ota::loop();
+    handleP1Commands();
     p1FlushEncoder();  // щелчки, накопленные за проход (в т.ч. пока рисовался кадр), — одним пакетом
-    checkLongPress();
+    if (!otaOn) checkLongPress();
 
     const bool usb = hid_out::connected();
     if (usb != lastUsb) {

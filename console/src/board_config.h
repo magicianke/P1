@@ -47,11 +47,17 @@ constexpr bool kEncInvert = false;       // поменять направлен�
 // --- ESP-NOW до экрана P1 (шаг 3) ---
 // Канал должен совпадать с каналом Wi-Fi на плате P1.
 constexpr uint8_t kEspNowChannel = 1;
-// MAC платы P1. Пока не известен — broadcast (без подтверждения доставки).
-// Когда узнаем MAC P1, вписать сюда: unicast даёт подтверждение и повторы на уровне Wi-Fi.
-constexpr uint8_t kP1Mac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+// MAC платы P1 (esptool read-mac 2026-12-03). Unicast: подтверждение и повторы на уровне Wi-Fi.
+// Команды (COMMAND) принимаются только с этого адреса. Все FF — broadcast и приём от любого.
+constexpr uint8_t kP1Mac[6] = {0x94, 0xA9, 0x90, 0xD2, 0xE5, 0x5C};
 
 // --- Serial (через порт «UART») ---
 constexpr uint32_t kSerialBaud = 115200;
+
+// --- Обновление прошивки по Wi-Fi (src/ota_update) ---
+// Включается командой с экрана P1 (плитка «ОБНОВЛЕНИЕ» → ПУЛЬТ) или кнопками 1+2 при включении.
+constexpr const char* kOtaSsid = "P2-update";
+constexpr const char* kOtaPassword = "subaru-gh-ota";  // WPA2, не короче 8 символов
+constexpr uint32_t kOtaTimeoutMs = 10 * 60 * 1000;     // выключить, если загрузка не началась
 
 }  // namespace cfg
