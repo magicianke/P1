@@ -18,6 +18,8 @@ struct Config {
   uint8_t channel;            // канал Wi-Fi: тот же, что у ESP-NOW, чтобы связь пульт ⇄ P1 не рвалась
   const char* devId;          // «P1» или «P2»: build.ps1 ota шлёт ?dev=...
   uint32_t idleTimeoutMs;     // выключить, если загрузка не началась
+  bool sharedAp = false;      // точку доступа с этим ssid уже держит другой модуль (P1: лог по Wi-Fi):
+                              // не поднимать и не гасить её, только HTTP-сервер
 };
 
 enum class State : uint8_t { Off, Waiting, Receiving, Done, Error };

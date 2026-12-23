@@ -147,7 +147,8 @@ static void startUpdate(uint32_t now) {
     s_tiles[s_focus].steps = 0;
     if (s_otaTarget == OtaTarget::Console) return;
   }
-  const ota::Config c{cfg::kOtaSsid, cfg::kOtaPassword, cfg::kRemoteChannel, "P1", cfg::kOtaTimeoutMs};
+  const ota::Config c{cfg::kOtaSsid, cfg::kOtaPassword, cfg::kRemoteChannel, "P1", cfg::kOtaTimeoutMs,
+                      cfg::kWifiLog};
   bool ok = ota::start(c);
   Serial.printf("# P1 OTA: %s, Wi-Fi %s, http://192.168.4.1/\n", ok ? "ждёт прошивку" : "НЕ запустился",
                 cfg::kOtaSsid);

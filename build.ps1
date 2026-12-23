@@ -6,19 +6,28 @@
 #   .\build.ps1 chipinfo [-Port COM5]  # узнать размер flash и наличие PSRAM
 #   .\build.ps1 ota                    # по Wi-Fi: на P1 «Настройки» → «ОБНОВЛЕНИЕ» → P1 → OK,
 #                                      # ноутбук подключить к сети P1-update, затем эта команда
+# Тестовые скетчи из tests/<имя>/ — тот же набор действий с ключом -Test:
+#   .\build.ps1 flash -Test led_strip -Port COM3
 param(
     [Parameter(Position = 0)]
     [ValidateSet('compile', 'upload', 'monitor', 'flash', 'chipinfo', 'ota')]
     [string]$Action = 'compile',
     [string]$Port,
+    [string]$Test,
     [string]$Ip = '192.168.4.1'   # адрес платы в её точке доступа (для ota)
 )
 
 $ErrorActionPreference = 'Stop'
 
 $Cli = "$env:LOCALAPPDATA\Programs\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe"
-$Sketch = $PSScriptRoot
-$BuildDir = Join-Path $PSScriptRoot 'build'
+if ($Test) {
+    $Sketch = Join-Path $PSScriptRoot "tests\$Test"
+    if (-not (Test-Path (Join-Path $Sketch "$Test.ino"))) { throw "Тестовый скетч не найден: tests\$Test\$Test.ino" }
+    $BuildDir = Join-Path $PSScriptRoot "build\tests\$Test"
+} else {
+    $Sketch = $PSScriptRoot
+    $BuildDir = Join-Path $PSScriptRoot 'build'
+}
 
 # Модуль ESP32-S3-DevKitC-1 N16R8: 16 МБ flash, 8 МБ OPI PSRAM (см. docs/hardware.md).
 $BoardOptions = @(
@@ -53,7 +62,7 @@ switch ($Action) {
         & $Cli monitor -p (Resolve-Port) -c baudrate=2000000
     }
     'flash' {
-        & $PSCommandPath upload -Port $Port
+        & $PSCommandPath upload -Port $Port -Test $Test
         if ($LASTEXITCODE -eq 0) { & $PSCommandPath monitor -Port $Port }
     }
     'chipinfo' {
@@ -62,6 +71,7 @@ switch ($Action) {
         & $esptool.FullName --port (Resolve-Port) flash-id
     }
     'ota' {
+        if ($Test) { throw 'ota — только для основной прошивки P1' }
         & $Cli compile --fqbn $Fqbn --build-path $BuildDir $Sketch
         if ($LASTEXITCODE -ne 0) { break }
         $bin = Join-Path $BuildDir 'P1.ino.bin'

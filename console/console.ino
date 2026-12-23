@@ -181,10 +181,19 @@ void onLongPress(int btn) {
     }
 }
 
-// Направления: нажато / отпущено.
+// Направления: нажато / отпущено. Медиа-код (трек и т.п.) — одно нажатие при наклоне:
+// удержание медиа-клавиши плеер мог бы понять как перемотку или серию переключений.
 void dirEvent(input::Key k, bool press) {
-    if (s_mode == Mode::Teyes) hidSend(keymap::kKeys[k], press ? How::Press : How::Release);
-    else p1Key(k, press ? p1proto::kPress : p1proto::kRelease);
+    if (s_mode == Mode::Teyes) {
+        const keymap::Action& a = keymap::kKeys[k];
+        if (a.kind == keymap::Kind::Consumer) {
+            if (press) hidSend(a, How::Tap);
+        } else {
+            hidSend(a, press ? How::Press : How::Release);
+        }
+    } else {
+        p1Key(k, press ? p1proto::kPress : p1proto::kRelease);
+    }
 }
 
 // Одиночное нажатие (Enter / Назад / Домой).

@@ -100,8 +100,10 @@ bool start(const Config& cfg) {
   if (s_state != State::Off) return true;
   s_cfg = cfg;
   // AP + STA: интерфейс STA и ESP-NOW на том же канале продолжают работать
-  WiFi.mode(WIFI_AP_STA);
-  if (!WiFi.softAP(cfg.ssid, cfg.password, cfg.channel)) return false;
+  if (!cfg.sharedAp) {
+    WiFi.mode(WIFI_AP_STA);
+    if (!WiFi.softAP(cfg.ssid, cfg.password, cfg.channel)) return false;
+  }
   if (!s_server) {
     s_server = new WebServer(80);
     s_server->on("/", HTTP_GET, handleRoot);
@@ -118,8 +120,10 @@ bool start(const Config& cfg) {
 void stop() {
   if (s_state == State::Off) return;
   if (s_server) s_server->stop();
-  WiFi.softAPdisconnect(true);
-  WiFi.mode(WIFI_STA);
+  if (!s_cfg.sharedAp) {
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_STA);
+  }
   s_state = State::Off;
 }
 

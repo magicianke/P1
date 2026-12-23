@@ -7,7 +7,7 @@
 // Модуль: клон ESP32-S3-DevKitC-1 N16R8 (16 МБ flash, 8 МБ OPI PSRAM), распиновка как у DevKitC-1.
 // На GPIO48 у клона RGB-светодиод (плата GPIO48 не использует).
 // НЕ использовать:
-//   GPIO0, 3, 45, 46 — strapping-пины (GPIO0 — только чтение кнопки BOOT после старта)
+//   GPIO0, 3, 46     — strapping-пины (GPIO0 — только чтение кнопки BOOT после старта)
 //   GPIO19, 20       — нативный USB (D-/D+)
 //   GPIO26–32        — SPI flash
 //   GPIO33–37        — OPI PSRAM
@@ -41,8 +41,11 @@ constexpr int kPotBright = 4;  // H1 pin 8, ADC1_CH3 (работает вмес�
 // Кнопка BOOT на DevKit (замыкает на GND, внешняя подтяжка на плате)
 constexpr int kBootButton = 0;
 
-// LED_DATA_3.3V на GPIO45 — strapping-пин, в ревизии 1.0 не использовать
-// (см. «Известные проблемы» в docs/hardware.md).
+// LED_DATA_3.3V на GPIO45 (H3 pin 3). GPIO45 — strapping-пин (VDD_SPI), но у нашего
+// модуля напряжение flash задано eFuse и GPIO45 при загрузке игнорируется
+// (проверено 2026-10-13, docs/first_run.md). Ограничение rev 1.0 — только H3 без
+// преобразователя уровня (см. «Известные проблемы» в docs/hardware.md).
+// Пин в прошивке пока не используется; тест ленты — tests/led_strip/.
 
 }  // namespace pins
 
@@ -109,6 +112,17 @@ constexpr uint32_t kBrightSaveMs = 2000;
 constexpr const char* kOtaSsid = "P1-update";
 constexpr const char* kOtaPassword = "subaru-gh-ota";  // WPA2, не короче 8 символов
 constexpr uint32_t kOtaTimeoutMs = 10 * 60 * 1000;     // выключить, если загрузка не началась
+
+// --- Лог по Wi-Fi (src/net/wifi_log, tools/wifi_log.ps1) ---
+// Точка доступа kOtaSsid поднимается при старте и не гаснет; по TCP на kWifiLogPort идёт
+// тот же поток, что в Serial (candump -L + строки «# ...»). Только приём с шины.
+constexpr bool kWifiLog = true;
+constexpr uint16_t kWifiLogPort = 3333;
+constexpr uint32_t kWifiLogBufBytes = 512 * 1024;  // кольцо в PSRAM, ~20 с потока
+// Период строки «# P1 state ...» (расшифрованные сигналы) в Serial и Wi-Fi-лог
+constexpr uint32_t kStateLogMs = 1000;
+// Экран при старте: true — «ИНФО» (всё состояние), false — приборка
+constexpr bool kStartOnInfo = true;
 
 // Дамп всех кадров CAN в Serial в формате candump -L (читается SavvyCAN / can-utils)
 constexpr bool kSerialDump = true;

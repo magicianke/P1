@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "../board_config.h"
+#include "../net/wifi_log.h"
 
 namespace canbus {
 
@@ -69,6 +70,8 @@ static void dump(const twai_message_t& m) {
     line[n++] = hex[m.data[i] & 0xF];
   }
   line[n++] = '\n';
+  wifilog::write(line, n);  // без cfg::kWifiLog — ничего не делает
+  if (!s_dump) return;
   if (Serial.availableForWrite() >= n) {
     Serial.write(line, n);
   } else {
@@ -92,7 +95,7 @@ static void rxTask(void*) {
       s_stats.rx_total++;
       xSemaphoreGive(s_lock);
       secCount++;
-      if (s_dump) dump(m);
+      dump(m);  // в Wi-Fi-лог всегда, в Serial — если s_dump
     }
 
     uint32_t now = millis();
