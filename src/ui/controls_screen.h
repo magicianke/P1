@@ -14,5 +14,7 @@ void controlsEnter();
 void controlsLoop(input::Event ev);
 // Звать из loop() на любом экране: отложенное сохранение яркости в NVS.
 void controlsService();
+// Вернуть подсветку на значение из настроек (после заставки и стирания).
+void controlsApplyBrightness();
 
 }  // namespace ui

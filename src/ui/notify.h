@@ -19,5 +19,9 @@ bool notifyActive();
 // Пока notifyActive(): OK / BOOT — OpenErrors (экран «Системы» → «Ошибки»), «Назад» — Closed;
 // Closed и по таймауту. После Closed / OpenErrors экран под уведомлением нужно перерисовать.
 NotifyAction notifyLoop(input::Event ev, uint32_t now);
+// Убрать уведомление без действия (команда «screen», заставка). Экран под ним перерисовать.
+void notifyDismiss();
+// Нарисовать уведомление заново (после заставки), если оно ещё активно.
+void notifyRedraw();
 
 }  // namespace ui

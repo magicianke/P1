@@ -285,6 +285,8 @@ void controlsBegin() {
   Serial.printf("# P1 OBD requests: %s\n", s_obdOn ? "ON" : "off (listen only)");
 }
 
+void controlsApplyBrightness() { applyBrightness(); }
+
 // Запись в NVS — не на каждый щелчок, а когда крутить перестали (на любом экране)
 void controlsService() {
   if (s_brightDirty && millis() - s_brightChangedMs >= cfg::kBrightSaveMs) {

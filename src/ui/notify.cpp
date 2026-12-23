@@ -74,6 +74,12 @@ void notifyBegin() {
 
 bool notifyActive() { return s_active; }
 
+void notifyDismiss() { s_active = false; }
+
+void notifyRedraw() {
+  if (s_active) draw();
+}
+
 void notifyService(uint32_t now) {
   static uint32_t last;
   if (now - last < kCheckMs) return;

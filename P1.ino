@@ -19,6 +19,7 @@
 #include "src/ui/info_screen.h"
 #include "src/ui/input_badge.h"
 #include "src/ui/notify.h"
+#include "src/ui/screen_guard.h"
 #include "src/ui/sniffer_screen.h"
 #include "src/ui/systems_screen.h"
 #include "src/ui/top_bar.h"
@@ -59,6 +60,7 @@ static void backlightDiag() {
 //   demo obd 0|1|2   — выдуманные ответы ECU для проверки экранов (1 — P0420, 2 — ещё P0301)
 //   demo off         — выключить демо
 //   screen <имя>     — перейти на экран: dash, systems, info, sniffer, controls
+//   wipe [минуты]    — стереть след на матрице: полноэкранные цвета по кругу (по умолчанию cfg::kWipeDefaultMin), wipe 0 — стоп
 // Строки из Wi-Fi-лога приходят из его задачи — передаются в loop() через почтовый ящик.
 static portMUX_TYPE s_cmdMux = portMUX_INITIALIZER_UNLOCKED;
 static char s_cmdBox[64];
@@ -91,7 +93,12 @@ static void runCommand(const char* line) {
   } else if (strcmp(line, "demo off") == 0) {
     ui::setObdDemo(-1);
     n = snprintf(out, sizeof(out), "# P1 demo off\n");
+  } else if (strncmp(line, "wipe", 4) == 0 && (line[4] == 0 || line[4] == ' ')) {
+    if (sscanf(line, "wipe %lu", &v) != 1) v = cfg::kWipeDefaultMin;
+    ui::wipeStart((uint32_t)v);
+    n = snprintf(out, sizeof(out), "# P1 wipe %lu min\n", v);
   } else if (sscanf(line, "screen %15s", arg) == 1) {
+    ui::notifyDismiss();
     for (int i = 0; i < 5; i++)
       if (strcmp(arg, kScreenName[i]) == 0) enterScreen((Screen)i);
     n = snprintf(out, sizeof(out), "# P1 screen: %s\n", kScreenName[(int)s_screen]);
@@ -231,6 +238,27 @@ void loop() {
   input::Event ev = input::poll();
   ui::badgeEvent(ev);
   serialCommands();
+
+  // Заставка и стирание следа: пока они на экране, обычные экраны и уведомления не рисуются.
+  // Шина «жива», если с прошлого прохода пришли кадры; обновление по Wi-Fi тоже держит экран.
+  static uint32_t lastRx;
+  const uint32_t rx = canbus::stats().rx_total;
+  const bool bus = rx != lastRx || ota::state() != ota::State::Off;
+  lastRx = rx;
+  bool woke;
+  const bool busy = ui::guardLoop(now, ev != input::Event::None, bus, woke);
+  if (woke) {
+    enterScreen(s_screen);
+    ui::notifyRedraw();  // критичное уведомление переживает заставку
+  }
+  if (busy || woke) {
+    ui::controlsService();
+    ota::loop();
+    serialHeartbeat();
+    stateLog();
+    vTaskDelay(pdMS_TO_TICKS(10));
+    return;
+  }
 
   // Уведомление о новой ошибке — поверх любого экрана; пока оно висит, экран под ним не рисуется
   ui::notifyService(now);

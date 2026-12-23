@@ -137,6 +137,13 @@ constexpr uint32_t kObdRetryMs = 60000;
 // После стольких откатов — только чтение, пока запросы не выключат и не включат снова
 constexpr uint8_t kObdMaxFallbacks = 3;
 
+// --- Защита матрицы от остаточного изображения (ui/screen_guard) ---
+// Заставка: нет кадров CAN и нажатий столько мс — экран чёрный, подсветка выключена. 0 — не включать.
+constexpr uint32_t kSaverAfterMs = 2 * 60 * 1000;
+// Команда «wipe [минуты]»: смена полноэкранного цвета, мс, и длительность по умолчанию, мин.
+constexpr uint32_t kWipeStepMs = 1500;
+constexpr uint32_t kWipeDefaultMin = 5;
+
 // --- Уведомление о новой ошибке (ui/notify) ---
 constexpr uint32_t kNotifyShowMs = 10000;  // некритичные закрываются сами
 
