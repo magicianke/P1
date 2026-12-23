@@ -7,7 +7,7 @@
 #include "../can/twai_bus.h"
 #include "../net/wifi_log.h"
 #include "display.h"
-#include "input_badge.h"
+#include "top_bar.h"
 
 namespace ui {
 namespace {
@@ -16,7 +16,6 @@ constexpr int kCols = 40;  // Font0 ×2: 12×16 px на знак, 480×320
 constexpr int kRows = 20;
 constexpr int kCharW = 12;
 constexpr int kRowH = 16;
-constexpr int kBadgeW = 96;  // правый край строки 0 — значок пульта
 constexpr uint32_t kRefreshMs = 250;
 constexpr uint32_t kChangedMs = 1000;
 
@@ -122,23 +121,32 @@ void build() {
   const wifilog::Stats ws = wifilog::stats();
   char t1[16], t2[16];
 
-  // 0: время работы, кадры/с (справа — значок пульта)
-  fmtUptime(t1, sizeof(t1), s_now);
-  Line(0).put(kCyan, "INFO ").put(kWhite, "%s ", t1).put(cs.running ? kGreen : kRed, "%lufr/s",
-                                                           (unsigned long)cs.rx_per_sec);
-
-  // 1: шина
+  // Строки 0–1 — под верхней строкой экрана (ui/top_bar)
+  // 4: время работы и запросы OBD
   {
-    Line l(1);
-    l.put(kLabel, "CAN ").put(kWhite, "ids:%u ", (unsigned)s_n);
+    Line l(4);
+    fmtUptime(t1, sizeof(t1), s_now);
+    l.put(kLabel, "UP ").put(kWhite, "%s ", t1).put(kLabel, "OBD ");
+    const canbus::ObdStatus os = canbus::obdStatus();
+    if (!os.requested) l.put(kGrey, "off");
+    else if (os.lockout) l.put(kRed, "LOCKOUT");
+    else if (os.busError) l.put(kOrange, "BUSERR");
+    else l.put(os.active ? kGreen : kOrange, os.active ? "on " : "wait ").put(kWhite, "tx:%lu", (unsigned long)os.tx);
+  }
+
+  // 2: шина
+  {
+    Line l(2);
+    l.put(kLabel, "CAN ").put(cs.running ? kGreen : kRed, "%lufr/s ", (unsigned long)cs.rx_per_sec);
+    l.put(kWhite, "ids:%u ", (unsigned)s_n);
     const bool bad = cs.rx_missed || cs.bus_errors || cs.ids_overflow;
     l.put(bad ? kOrange : kGrey, "miss:%lu err:%lu ovf:%lu", (unsigned long)cs.rx_missed,
           (unsigned long)cs.bus_errors, (unsigned long)cs.ids_overflow);
   }
 
-  // 2: Wi-Fi-лог
+  // 3: Wi-Fi-лог
   {
-    Line l(2);
+    Line l(3);
     l.put(kLabel, "WIFI ");
     if (!ws.running) {
       l.put(cfg::kWifiLog ? kRed : kGrey, cfg::kWifiLog ? "AP FAILED" : "off");
@@ -152,9 +160,9 @@ void build() {
     }
   }
 
-  // 3: обороты, ОЖ, вторая температура (0x422 B5 − 40, гипотеза)
+  // 5: обороты, ОЖ, вторая температура (0x422 B5 − 40, гипотеза)
   {
-    Line l(3);
+    Line l(5);
     const sig::DashState st = canbus::dash();
     l.put(kLabel, "RPM ");
     if (st.rpm.fresh(s_now)) l.put(kWhite, "%-5u ", st.rpm.v);
@@ -172,9 +180,9 @@ void build() {
     else l.put(kWhite, "%dC", t - 40);
   }
 
-  // 4: селектор (0x422 B2), передача (0x420 B1), передача включена (0x420 B2 & 0x80), 0x420 B3
+  // 6: селектор (0x422 B2), передача (0x420 B1), передача включена (0x420 B2 & 0x80), 0x420 B3
   {
-    Line l(4);
+    Line l(6);
     int sel = byteOf(sig::kSelectorId, sig::kSelectorByte);
     l.put(kLabel, "SEL ");
     if (sel < 0) l.put(kGrey, "--   ");
@@ -184,9 +192,9 @@ void build() {
     hexVal(l, "420B3 ", byteOf(0x420, 3));
   }
 
-  // 5: педаль газа (0x410 B1), педаль отпущена (0x410 B7 & 0xC0), нагрузка (B4), воздух (B2), режим (B3)
+  // 7: педаль газа (0x410 B1), педаль отпущена (0x410 B7 & 0xC0), нагрузка (B4), воздух (B2), режим (B3)
   {
-    Line l(5);
+    Line l(7);
     hexVal(l, "THR ", byteOf(0x410, 1));
     int b7 = byteOf(0x410, 7);
     l.put(kLabel, "IDL ");
@@ -197,9 +205,9 @@ void build() {
     hexVal(l, "M ", byteOf(0x410, 3));
   }
 
-  // 6: тормоз, водительская дверь, P (0x620 B2 & 0x04), ГУР (0x410 B7 & 0x08), вентилятор? (0x600 B2 & 0x01)
+  // 8: тормоз, водительская дверь, P (0x620 B2 & 0x04), ГУР (0x410 B7 & 0x08), вентилятор? (0x600 B2 & 0x01)
   {
-    Line l(6);
+    Line l(8);
     const sig::DashState st = canbus::dash();
     l.put(kLabel, "BRK ");
     if (st.brake.fresh(s_now)) l.put(st.brake.v ? kRed : kWhite, "%d ", st.brake.v ? 1 : 0);
@@ -212,9 +220,9 @@ void build() {
     bitVal(l, "FAN ", byteOf(0x600, 2), 0x01);
   }
 
-  // 7: прочие кандидаты: 0x420 B4, 0x412 B1/B2/B7, 0x422 B0, 0x620 B2 целиком
+  // 9: прочие кандидаты: 0x420 B4, 0x412 B1/B2/B7, 0x422 B0, 0x620 B2 целиком
   {
-    Line l(7);
+    Line l(9);
     hexVal(l, "420B4 ", byteOf(0x420, 4));
     hexVal(l, "412:", byteOf(0x412, 1));
     l.x--;
@@ -227,15 +235,15 @@ void build() {
     hexVal(l, "620B2 ", byteOf(0x620, 2));
   }
 
-  // 8: заголовок сырых байтов
-  Line(8).put(kGrey, "-- ID:B0..B7 ").put(kYellow, "chg<1s ").put(kGrey, "--------------------");
+  // 10: заголовок сырых байтов
+  Line(10).put(kGrey, "-- ID:B0..B7 ").put(kYellow, "chg<1s ").put(kGrey, "--------------------");
 
-  // 9..19: все ID по два в строке, «410:0011223344556677»
-  const int slots = (kRows - 9) * 2;
-  for (int r = 9; r < kRows; r++) Line clear(r);
+  // 11..19: все ID по два в строке, «410:0011223344556677»
+  const int slots = (kRows - 11) * 2;
+  for (int r = 11; r < kRows; r++) Line clear(r);
   for (int i = 0; i < slots && i < (int)s_n; i++) {
     const canbus::IdEntry& e = s_ids[i];
-    Line l(9 + i / 2, false);  // строки уже очищены выше, в одной строке два ID
+    Line l(11 + i / 2, false);  // строки уже очищены выше, в одной строке два ID
     l.at(i % 2 ? 20 : 0);
     const bool fr = fresh(&e);
     if (e.ext) l.put(fr ? kCyan : kGrey, "%lX:", (unsigned long)(e.id & 0xFFF));
@@ -252,7 +260,7 @@ void build() {
 }
 
 void render() {
-  for (int r = 0; r < kRows; r++) {
+  for (int r = 2; r < kRows; r++) {  // 0–1 — верхняя строка экрана
     if (s_valid[r] && memcmp(s_cur[r], s_prev[r], sizeof(s_cur[r])) == 0) continue;
     memcpy(s_prev[r], s_cur[r], sizeof(s_cur[r]));
     s_valid[r] = true;
@@ -264,10 +272,7 @@ void render() {
       s_row.setCursor(x * kCharW, 0);
       s_row.print(c.c);
     }
-    // В строке 0 правый край — под значок пульта
-    if (r == 0) tft.setClipRect(0, 0, tft.width() - kBadgeW, kRowH);
     s_row.pushSprite(0, r * kRowH);
-    if (r == 0) tft.clearClipRect();
   }
 }
 
@@ -282,16 +287,16 @@ void infoBegin() {
 
 void infoEnter() {
   tft.fillScreen(TFT_BLACK);
-  badgeInvalidate();
+  topBarInvalidate();
   memset(s_valid, 0, sizeof(s_valid));
 }
 
 void infoLoop(input::Event) {
   static uint32_t lastDraw;
   s_now = millis();
-  badgeLoop(tft.width() - kBadgeW, 0, kBadgeW, kRowH);
+  topBar("ИНФО");
   bool first = false;
-  for (bool v : s_valid) first |= !v;
+  for (int r = 2; r < kRows; r++) first |= !s_valid[r];
   if (!first && s_now - lastDraw < kRefreshMs) return;
   lastDraw = s_now;
   s_n = canbus::snapshot(s_ids, canbus::kMaxIds);

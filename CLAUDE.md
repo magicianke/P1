@@ -59,6 +59,7 @@ CAN-бус ридер и приборная панель на **ESP32-S3** с **
 .\tools\ota_all.ps1            # обе платы по Wi-Fi (на P1 «ОБНОВЛЕНИЕ» → ОБА)
 .\tools\wifi_log.ps1 -Tag xxx  # лог CAN по Wi-Fi (сеть P1-update всегда поднята, TCP 3333) в logs\
 ```
+Запросы OBD-II (по умолчанию выключены, плитка «OBD» в «Настройках»), команды по Serial (`time`, `demo obd`, `screen`) — [`docs/obd.md`](docs/obd.md). Дизайн экранов — [`docs/design/screens.md`](docs/design/screens.md).
 Протокол первого запуска платы (порт, chipinfo, вывод монитора, настройки Arduino IDE) — [`docs/first_run.md`](docs/first_run.md).
 `build.ps1` должен оставаться в **UTF-8 с BOM**, иначе Windows PowerShell 5.1 ломает кириллицу.
 Структура скетча: arduino-cli компилирует корень и всё внутри `src/`, поэтому весь код лежит в `src/`, а `P1.ino` подключает его как `#include "src/..."`.

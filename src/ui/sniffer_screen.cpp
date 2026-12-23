@@ -3,11 +3,12 @@
 #include "../can/twai_bus.h"
 #include "../input/buttons.h"
 #include "display.h"
-#include "input_badge.h"
+#include "top_bar.h"
 
 namespace ui {
 
-static constexpr int kHeaderH = 40;
+static constexpr int kStatY = 34;    // строка состояния под верхней строкой экрана
+static constexpr int kHeaderH = 54;
 static constexpr int kRowH = 18;
 static constexpr uint32_t kRefreshMs = 200;
 static constexpr uint32_t kChangedHighlightMs = 1000;
@@ -20,27 +21,20 @@ static bool s_redraw = true;  // перерисовать сразу (после
 
 static int rowsPerPage() { return (tft.height() - kHeaderH) / kRowH; }
 
-// Правый край второй строки заголовка занят индикатором ввода (ui/input_badge)
-static constexpr int kBadgeW = 100;
-
+// Одна строка под верхней строкой экрана: режим, кадры/с, число ID, ошибки, страница
 static void drawHeader(const canbus::Stats& st, size_t ids, int pages) {
+  const bool active = canbus::obdStatus().active;
   s_row.fillSprite(TFT_NAVY);
-  s_row.setTextColor(st.running ? TFT_GREEN : TFT_RED);
   s_row.setCursor(4, 1);
-  s_row.printf("500k LISTEN %4lu fr/s IDs:%u", (unsigned long)st.rx_per_sec, (unsigned)ids);
+  s_row.setTextColor(st.running ? TFT_GREEN : TFT_RED);
+  s_row.printf("%s %lufr/s ids:%u ", active ? "OBD" : "LSN", (unsigned long)st.rx_per_sec, (unsigned)ids);
+  s_row.setTextColor(st.rx_missed || st.bus_errors || st.serial_dropped ? TFT_ORANGE : TFT_LIGHTGREY);
+  s_row.printf("m%lu e%lu d%lu", (unsigned long)st.rx_missed, (unsigned long)st.bus_errors,
+               (unsigned long)st.serial_dropped);
   s_row.setTextColor(TFT_LIGHTGREY);
   s_row.setCursor(s_row.width() - 12 * 5 - 4, 1);
   s_row.printf("%d/%d", s_page + 1, pages);
-  s_row.pushSprite(0, 0);
-
-  s_row.fillSprite(TFT_BLACK);
-  s_row.setTextColor(st.rx_missed || st.bus_errors || st.serial_dropped ? TFT_ORANGE : TFT_DARKGREY);
-  s_row.setCursor(4, 1);
-  s_row.printf("miss:%lu err:%lu drop:%lu", (unsigned long)st.rx_missed,
-               (unsigned long)st.bus_errors, (unsigned long)st.serial_dropped);
-  tft.setClipRect(0, kRowH + 2, tft.width() - kBadgeW, kRowH);
-  s_row.pushSprite(0, kRowH + 2);
-  tft.clearClipRect();
+  s_row.pushSprite(0, kStatY);
 }
 
 static void drawEntry(const canbus::IdEntry& e, uint32_t now) {
@@ -71,13 +65,14 @@ void snifferBegin() {
 
 void snifferEnter() {
   tft.fillScreen(TFT_BLACK);
+  topBarInvalidate();
   s_redraw = true;
 }
 
 void snifferLoop(input::Event ev) {
   static uint32_t lastDraw;
   uint32_t now = millis();
-  badgeLoop(tft.width() - kBadgeW, kRowH + 2, kBadgeW, kRowH);
+  topBar("СНИФФЕР");
 
   // RIGHT или энкодер по часовой — следующая страница, LEFT или против — предыдущая
   int step = ev == input::Event::Right || ev == input::Event::EncCw   ? 1

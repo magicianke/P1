@@ -149,12 +149,12 @@ $label = New-Object byte[] ($w * $h)
 $views = @(
     @{ Name = 'Side';  Rect = @(15, 38, 1226, 445)
        Seeds = '1:600,85-355;1:760,130-355;1:680,90-355;2:380,100-355;2:470,85-355;2:430,90-355;4:95,195;4:120,200;4:80,205;4:110,190'
-       Sizes = @(@('SideBig', 480, 165), @('SideSmall', 320, 104)) },
+       Sizes = @(@('SideBig', 480, 165), @('SideMid', 440, 150), @('SideSmall', 320, 104)) },
     @{ Name = 'Front'; Rect = @(687, 515, 1233, 925); Seeds = ''
        Sizes = @(@('FrontBig', 300, 190), @('FrontSmall', 124, 100)) },
     @{ Name = 'Rear';  Rect = @(13, 515, 557, 925)
        Seeds = '3:285,552-735;3:200,570-735;3:370,570-735;4:105,680;4:140,680;4:120,672;4:440,680;4:465,680;4:450,672'
-       Sizes = @(@('RearBig', 300, 190), @('RearSmall', 124, 100)) }
+       Sizes = @(@('RearBig', 300, 190), @('RearMid', 200, 150), @('RearSmall', 124, 100)) }
 )
 
 $sb = New-Object System.Text.StringBuilder

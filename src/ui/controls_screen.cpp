@@ -4,11 +4,13 @@
 #include <Preferences.h>
 
 #include "../board_config.h"
+#include "../can/twai_bus.h"
 #include "../input/p1_proto.h"
 #include "../input/remote.h"
 #include "../net/ota_update.h"
 #include "display.h"
-#include "input_badge.h"
+#include "theme.h"
+#include "top_bar.h"
 
 namespace ui {
 
@@ -25,6 +27,7 @@ enum class Kind : uint8_t {
   TeyesStep, // команда пульту, энкодер ±1 шаг
   TeyesTap,  // команда пульту одним нажатием: энкодер в любую сторону или OK
   Update,    // обновление прошивки по Wi-Fi: энкодер — P1 / ПУЛЬТ / ОБА, OK — включить режим
+  Obd,       // запросы OBD-II: OK или энкодер — вкл/выкл (сохраняется в NVS)
 };
 
 struct Tile {
@@ -38,7 +41,7 @@ struct Tile {
   uint32_t stepMs;   // время последнего шага
 };
 
-// Рабочий стол настроек: сетка 3×2. Новая настройка — новая строка здесь.
+// Рабочий стол настроек: сетка 3×3. Новая настройка — новая строка здесь.
 static Tile s_tiles[] = {
     {"ЯРКОСТЬ", "P1", Kind::P1Bright, 0, "", kNoKey, 0, 0},
     {"ЯРКОСТЬ", "TEYES", Kind::TeyesStep, p1proto::kCmdTeyesBrightness, "- +", kNoKey, 0, 0},
@@ -46,10 +49,12 @@ static Tile s_tiles[] = {
     {"ТРЕК", "TEYES", Kind::TeyesStep, p1proto::kCmdTeyesTrack, "<< >>", kNoKey, 0, 0},
     {"ЗВУК", "TEYES", Kind::TeyesTap, p1proto::kCmdTeyesMute, "OK", kNoKey, 0, 0},
     {"ОБНОВЛЕНИЕ", "", Kind::Update, p1proto::kCmdConsoleOta, "OK", kNoKey, 0, 0},
+    {"ЗАПРОСЫ", "OBD", Kind::Obd, 0, "", kNoKey, 0, 0},
 };
 static constexpr int kTileCount = sizeof(s_tiles) / sizeof(s_tiles[0]);
 static constexpr int kCols = 3;
-static constexpr int16_t kTileW = 148, kTileH = 118, kGridX = 8, kGridY = 48, kGapX = 10, kGapY = 8;
+// Три ряда под верхней строкой (y 34..316)
+static constexpr int16_t kTileW = 148, kTileH = 88, kGridX = 8, kGridY = 36, kGapX = 10, kGapY = 6;
 
 static LGFX_Sprite s_spr(&tft);
 static Preferences s_prefs;
@@ -57,7 +62,6 @@ static int s_focus = 1;
 static uint8_t s_brightPct = cfg::kBrightDefaultPct;
 static uint32_t s_brightChangedMs;
 static bool s_brightDirty;
-static bool s_headerDrawn;
 // Плитка «ОБНОВЛЕНИЕ»: что обновлять (энкодер по кругу P1 → ПУЛЬТ → ОБА)
 enum class OtaTarget : uint8_t { P1, Console, Both };
 static OtaTarget s_otaTarget = OtaTarget::P1;
@@ -72,15 +76,8 @@ static void cyrText(const char* text, int cx, int cy, uint16_t color) {
   s_spr.drawString(text, cx, cy);
 }
 
-static void drawHeader() {
-  tft.setFont(kCyrFont);
-  tft.setTextSize(1);
-  tft.setTextDatum(textdatum_t::middle_left);
-  tft.setTextColor(kDimColor, TFT_BLACK);
-  tft.drawString("НАСТРОЙКИ", 10, 20);
-  tft.setTextDatum(textdatum_t::middle_center);
-  tft.drawString("джойстик - выбор, крутилка - изменить", 240, 308);
-}
+// Состояние плитки «ЗАПРОСЫ OBD»
+static bool s_obdOn;
 
 // Плитка «ОБНОВЛЕНИЕ»: вторая строка — что обновлять, внизу — состояние
 static void drawUpdateTile(int i, uint32_t now) {
@@ -104,9 +101,9 @@ static void drawUpdateTile(int i, uint32_t now) {
   s_spr.fillSprite(TFT_BLACK);
   const int thick = focus ? 4 : 1;
   for (int k = 0; k < thick; k++) s_spr.drawRoundRect(k, k, kTileW - 2 * k, kTileH - 2 * k, 10, fg);
-  cyrText(t.line1, kTileW / 2, 22, fg);
+  cyrText(t.line1, kTileW / 2, 16, fg);
   static const char* const kTargetText[] = {"< P1 >", "< ПУЛЬТ >", "< ОБА >"};
-  cyrText(kTargetText[(int)s_otaTarget], kTileW / 2, 46, fg);
+  cyrText(kTargetText[(int)s_otaTarget], kTileW / 2, 38, fg);
 
   // Состояние P1 (его режим известен точно)
   char p1buf[24];
@@ -125,15 +122,15 @@ static void drawUpdateTile(int i, uint32_t now) {
   const uint16_t conC = txFail ? TFT_RED : sent ? TFT_GREEN : kDimColor;
 
   if (!toConsole) {
-    cyrText(p1buf, kTileW / 2, 86, p1c);
+    cyrText(p1buf, kTileW / 2, 66, p1c);
   } else if (!toP1) {
-    cyrText(conText, kTileW / 2, 86, conC);
+    cyrText(conText, kTileW / 2, 66, conC);
   } else if (st == ota::State::Off && !sent) {
-    cyrText("нажми OK", kTileW / 2, 86, kDimColor);
+    cyrText("нажми OK", kTileW / 2, 66, kDimColor);
   } else {
     // ОБА: две строки — сеть P1 и сеть пульта
-    cyrText(p1buf, kTileW / 2, 74, p1c);
-    cyrText(conText, kTileW / 2, 98, conC);
+    text(s_spr, p1buf, kTileW / 2, 60, p1c, theme::fontSmallBold());
+    text(s_spr, conText, kTileW / 2, 77, conC, theme::fontSmallBold());
   }
 
   const int col = i % kCols, row = i / kCols;
@@ -154,9 +151,48 @@ static void startUpdate(uint32_t now) {
                 cfg::kOtaSsid);
 }
 
+// Плитка «ЗАПРОСЫ OBD»: ВКЛ / ВЫКЛ и что происходит на шине
+static void drawObdTile(int i, uint32_t now) {
+  Tile& t = s_tiles[i];
+  const bool focus = i == s_focus;
+  const canbus::ObdStatus os = canbus::obdStatus();
+  const bool answer = os.lastRxMs && now - os.lastRxMs < obd::kStaleMs;
+  // 0 выкл, 1 ждём ответа, 2 ECU отвечает, 3 ошибка шины (повтор позже), 4 блокировка, 5 запрещено в конфиге
+  const uint8_t state = !cfg::kObdAllowed ? 5 : !s_obdOn ? 0 : os.lockout ? 4 : os.busError ? 3 : answer ? 2 : 1;
+  const uint32_t key = (focus ? 1u : 0u) | (uint32_t)state << 1;
+  if (key == t.key) return;
+  t.key = key;
+
+  const uint16_t fg = focus ? kFocusColor : kDimColor;
+  s_spr.fillSprite(TFT_BLACK);
+  const int thick = focus ? 4 : 1;
+  for (int k = 0; k < thick; k++) s_spr.drawRoundRect(k, k, kTileW - 2 * k, kTileH - 2 * k, 10, fg);
+  cyrText(t.line1, kTileW / 2, 16, fg);
+  static const char* const kSub[] = {"только чтение", "ждём ECU", "ECU отвечает", "ошибка шины", "заблокировано", "запрещено"};
+  static const uint16_t kSubColor[] = {kDimColor, theme::kWarn, theme::kOk, theme::kBad, theme::kBad, kDimColor};
+  cyrText(s_obdOn && cfg::kObdAllowed ? "OBD: ВКЛ" : "OBD: ВЫКЛ", kTileW / 2, 42,
+          s_obdOn && cfg::kObdAllowed ? theme::kOk : fg);
+  text(s_spr, kSub[state], kTileW / 2, 70, kSubColor[state], theme::fontSmallBold());
+
+  const int col = i % kCols, row = i / kCols;
+  s_spr.pushSprite(kGridX + col * (kTileW + kGapX), kGridY + row * (kTileH + kGapY));
+}
+
+static void toggleObd() {
+  if (!cfg::kObdAllowed) return;
+  s_obdOn = !s_obdOn;
+  canbus::setObdRequests(s_obdOn);
+  s_prefs.putBool("obd", s_obdOn);
+  Serial.printf("# P1 OBD requests: %s\n", s_obdOn ? "ON" : "off");
+}
+
 static void drawTile(int i, uint32_t now) {
   if (s_tiles[i].kind == Kind::Update) {
     drawUpdateTile(i, now);
+    return;
+  }
+  if (s_tiles[i].kind == Kind::Obd) {
+    drawObdTile(i, now);
     return;
   }
   Tile& t = s_tiles[i];
@@ -175,20 +211,20 @@ static void drawTile(int i, uint32_t now) {
   s_spr.fillSprite(TFT_BLACK);
   const int thick = focus ? 4 : 1;
   for (int k = 0; k < thick; k++) s_spr.drawRoundRect(k, k, kTileW - 2 * k, kTileH - 2 * k, 10, fg);
-  cyrText(t.line1, kTileW / 2, 22, fg);
-  cyrText(t.line2, kTileW / 2, 46, fg);
+  cyrText(t.line1, kTileW / 2, 16, fg);
+  cyrText(t.line2, kTileW / 2, 38, fg);
 
   char buf[12];
   if (!teyes) snprintf(buf, sizeof(buf), "%u%%", s_brightPct);
   else if (showSteps && t.kind == Kind::TeyesStep) snprintf(buf, sizeof(buf), "%+d", t.steps);
   else if (showSteps) snprintf(buf, sizeof(buf), "*");
   else snprintf(buf, sizeof(buf), "%s", t.idle);
-  s_spr.setFont(&fonts::DejaVu40);
+  s_spr.setFont(&fonts::DejaVu24);
   s_spr.setTextSize(1);
   s_spr.setTextDatum(textdatum_t::middle_center);
   s_spr.setTextColor(showSteps || !teyes ? fg : kDimColor);
-  s_spr.drawString(buf, kTileW / 2, 84);
-  if (txFail) cyrText("нет связи", kTileW / 2, 104, TFT_RED);
+  s_spr.drawString(buf, kTileW / 2, 62);
+  if (txFail) text(s_spr, "нет связи", kTileW / 2, 79, TFT_RED, theme::fontSmallBold());
 
   const int col = i % kCols, row = i / kCols;
   s_spr.pushSprite(kGridX + col * (kTileW + kGapX), kGridY + row * (kTileH + kGapY));
@@ -196,6 +232,10 @@ static void drawTile(int i, uint32_t now) {
 
 static void adjust(int dir, uint32_t now) {
   Tile& t = s_tiles[s_focus];
+  if (t.kind == Kind::Obd) {
+    toggleObd();
+    return;
+  }
   if (t.kind == Kind::Update) {
     // По кругу P1 → ПУЛЬТ → ОБА. Пока идёт приём прошивки — цель не меняем. Если P1 только ждёт
     // загрузку (или была ошибка), поворот отменяет режим P1, чтобы не оставлять точку доступа зря.
@@ -239,6 +279,10 @@ void controlsBegin() {
   s_brightPct = s_prefs.getUChar("bright", cfg::kBrightDefaultPct);
   s_brightPct = constrain(s_brightPct, cfg::kBrightMinPct, (uint8_t)100);
   applyBrightness();
+  // Запросы OBD: по умолчанию выключены (cfg::kObdDefaultOn), состояние — из NVS
+  s_obdOn = cfg::kObdAllowed && s_prefs.getBool("obd", cfg::kObdDefaultOn);
+  canbus::setObdRequests(s_obdOn);
+  Serial.printf("# P1 OBD requests: %s\n", s_obdOn ? "ON" : "off (listen only)");
 }
 
 // Запись в NVS — не на каждый щелчок, а когда крутить перестали (на любом экране)
@@ -251,18 +295,12 @@ void controlsService() {
 
 void controlsEnter() {
   tft.fillScreen(TFT_BLACK);
-  badgeInvalidate();
-  s_headerDrawn = false;
+  topBarInvalidate();
   for (Tile& t : s_tiles) t.key = kNoKey;
 }
 
 void controlsLoop(input::Event ev) {
   const uint32_t now = millis();
-  if (!s_headerDrawn) {
-    drawHeader();
-    s_headerDrawn = true;
-  }
-
   const bool tap = s_tiles[s_focus].kind == Kind::TeyesTap;
   switch (ev) {
     case input::Event::Left: moveFocus(-1); break;
@@ -274,12 +312,13 @@ void controlsLoop(input::Event ev) {
     case input::Event::Enter:
       if (tap) adjust(+1, now);
       else if (s_tiles[s_focus].kind == Kind::Update) startUpdate(now);
+      else if (s_tiles[s_focus].kind == Kind::Obd) toggleObd();
       break;
     default: break;
   }
 
   for (int i = 0; i < kTileCount; i++) drawTile(i, now);
-  badgeLoop(276, 2, 200, 36);
+  topBar("НАСТРОЙКИ");
 }
 
 }  // namespace ui

@@ -124,6 +124,22 @@ constexpr uint32_t kStateLogMs = 1000;
 // Экран при старте: true — «ИНФО» (всё состояние), false — приборка
 constexpr bool kStartOnInfo = true;
 
+// --- Запросы OBD-II (src/obd, экран «Системы»; CLAUDE.md, правила 2–4) ---
+// Включаются плиткой «OBD» в «Настройках» (сохраняется в NVS). Значение по умолчанию —
+// выключено: прошивка только слушает шину (LISTEN_ONLY, без ACK).
+// kObdAllowed = false запрещает запросы совсем (плитка показывает «запрещено»).
+constexpr bool kObdAllowed = true;
+constexpr bool kObdDefaultOn = false;
+// Не больше стольких кадров за любую секунду (запросы + Flow Control), только 0x7DF / 0x7E0–0x7E7
+constexpr uint8_t kObdMaxTxPerSec = 8;
+// После отката в LISTEN_ONLY из-за ошибок шины — повтор не раньше чем через, мс
+constexpr uint32_t kObdRetryMs = 60000;
+// После стольких откатов — только чтение, пока запросы не выключат и не включат снова
+constexpr uint8_t kObdMaxFallbacks = 3;
+
+// --- Уведомление о новой ошибке (ui/notify) ---
+constexpr uint32_t kNotifyShowMs = 10000;  // некритичные закрываются сами
+
 // Дамп всех кадров CAN в Serial в формате candump -L (читается SavvyCAN / can-utils)
 constexpr bool kSerialDump = true;
 // Период строки "# P1 alive ..." в Serial (комментарий, не кадр candump)

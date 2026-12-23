@@ -6,19 +6,21 @@
 #include "../can/twai_bus.h"
 #include "car_view.h"
 #include "display.h"
-#include "input_badge.h"
+#include "theme.h"
+#include "top_bar.h"
+#include "ui_data.h"
 
+// Приборка по дизайну v1 (docs/design/screens.md, img/1 и img/2).
+// Две раскладки 480×320, сверху у обеих — верхняя строка (ui/top_bar), под ней машина сбоку (440×148).
+//
+// В движении (селектор R / N / D): под машиной плашки света; ниже черты (y ≥ 214) слева
+// ОБОРОТЫ крупно, под ними СКОРОСТЬ и ОЖ; справа за вертикальной чертой ПЕРЕДАЧА.
+// Парковка (селектор в P или о нём нет данных): машина повёрнута открытой стороной,
+// под ней красная плашка «ДВЕРЬ ВОДИТЕЛЯ» и т. п., плашки света; внизу ОЖ · БОРТСЕТЬ · ОШИБКИ.
 namespace ui {
 
-static constexpr uint32_t kRefreshMs = 100;   // 10 Гц: цифры оборотов успевают читаться
+static constexpr uint32_t kRefreshMs = 100;  // 10 Гц: цифры оборотов успевают читаться
 static constexpr uint32_t kStaleKey = 0xFFFFFFFFu;
-
-static constexpr uint16_t kColdColor = lgfx::color565(80, 150, 255);  // синий, читаемый на чёрном
-static constexpr uint16_t kDimColor = lgfx::color565(70, 70, 70);
-static constexpr uint16_t kFrameColor = lgfx::color565(45, 45, 45);
-
-// Кириллица есть только в efont (bitmap, масштабируется целиком)
-static const lgfx::IFont* const kCyrFont = &fonts::efontKR_24_b;
 
 // Область экрана со своим спрайтом. key — что сейчас нарисовано.
 struct Widget {
@@ -28,73 +30,30 @@ struct Widget {
   bool drawn;
 };
 
-// Две раскладки 480x320, сверху (0..36) у обеих — плашка пульта справа.
-//
-// Парковка (селектор в P или о нём нет данных): машина крупно по центру сверху,
-// снизу только обороты и ОЖ.
-static Widget s_park{0, 36, 480, 192, LGFX_Sprite(&tft), 0, false};
-static Widget s_parkRpm{0, 232, 300, 86, LGFX_Sprite(&tft), 0, false};
-static Widget s_parkCoolant{304, 232, 176, 86, LGFX_Sprite(&tft), 0, false};
-//
-// Движение (R / N / D и др.): слева машина спереди (сзади — при открытой пятой двери),
-// под ней тормоз; в центре обороты, под ними скорость | ОЖ; справа селектор.
-// Открыта боковая дверь — вид сбоку на широкой полосе вместо машины и оборотов.
-static Widget s_car{0, 40, 128, 160, LGFX_Sprite(&tft), 0, false};
-static Widget s_carWide{0, 40, 376, 132, LGFX_Sprite(&tft), 0, false};
-static Widget s_carLabel{0, 204, 128, 112, LGFX_Sprite(&tft), 0, false};
-static Widget s_rpm{128, 44, 248, 124, LGFX_Sprite(&tft), 0, false};
-static Widget s_speed{128, 176, 122, 140, LGFX_Sprite(&tft), 0, false};
-static Widget s_coolant{254, 176, 122, 140, LGFX_Sprite(&tft), 0, false};
-static Widget s_selector{380, 44, 100, 272, LGFX_Sprite(&tft), 0, false};
+static Widget s_car{0, 34, 480, 152, LGFX_Sprite(&tft), 0, false};
+// Движение
+static Widget s_lightsDrive{0, 188, 480, 22, LGFX_Sprite(&tft), 0, false};
+static Widget s_rpm{0, 216, 298, 64, LGFX_Sprite(&tft), 0, false};
+static Widget s_speed{0, 280, 150, 40, LGFX_Sprite(&tft), 0, false};
+static Widget s_coolDrive{150, 280, 148, 40, LGFX_Sprite(&tft), 0, false};
+static Widget s_gear{302, 216, 178, 104, LGFX_Sprite(&tft), 0, false};
+// Парковка
+static Widget s_alert{0, 192, 480, 32, LGFX_Sprite(&tft), 0, false};
+static Widget s_lightsPark{0, 230, 480, 22, LGFX_Sprite(&tft), 0, false};
+static Widget s_coolPark{0, 264, 160, 56, LGFX_Sprite(&tft), 0, false};
+static Widget s_volt{160, 264, 160, 56, LGFX_Sprite(&tft), 0, false};
+static Widget s_errors{320, 264, 160, 56, LGFX_Sprite(&tft), 0, false};
 
-static Widget* const kWidgets[] = {&s_park,  &s_parkRpm, &s_parkCoolant, &s_car,     &s_carWide,
-                                   &s_carLabel, &s_rpm,  &s_speed,       &s_coolant, &s_selector};
+static Widget* const kWidgets[] = {&s_car,   &s_lightsDrive, &s_rpm,  &s_speed, &s_coolDrive, &s_gear,
+                                   &s_alert, &s_lightsPark,  &s_coolPark, &s_volt, &s_errors};
 
 enum class Layout : uint8_t { None, Park, Drive };
 static Layout s_layout = Layout::None;
-static bool s_wide;  // в движении: показан вид сбоку на широкой полосе
 
 // Демо (cfg::kCarDemo), по кругу нажатием: 0 — выкл; парковка: 1 — водительская дверь,
 // 2 — пассажирская, 3 — пятая; движение: 4 — всё закрыто, 5 — водительская дверь.
 static uint8_t s_demo;
 static constexpr uint8_t kDemoSteps = 6;
-
-// Подпись кириллицей: масштаб 1 или 2, чтобы влезла в maxW
-static void cyrText(LGFX_Sprite& s, const char* text, int cx, int cy, int maxW, uint16_t color) {
-  s.setFont(kCyrFont);
-  s.setTextSize(1);
-  s.setTextSize(s.textWidth(text) * 2 <= maxW ? 2 : 1);
-  s.setTextDatum(textdatum_t::middle_center);
-  s.setTextColor(color);
-  s.drawString(text, cx, cy);
-}
-
-static void bigText(LGFX_Sprite& s, const lgfx::IFont* font, float size, const char* text, int cx,
-                    int cy, uint16_t color) {
-  s.setFont(font);
-  s.setTextSize(size);
-  s.setTextDatum(textdatum_t::middle_center);
-  s.setTextColor(color);
-  s.drawString(text, cx, cy);
-}
-
-// Две строки кириллицей: текст делится по первому пробелу
-static void twoLines(LGFX_Sprite& s, const char* text, int cx, int cy, uint16_t color) {
-  char buf[40];
-  snprintf(buf, sizeof(buf), "%s", text);
-  char* sp = strchr(buf, ' ');
-  s.setFont(kCyrFont);
-  s.setTextSize(1);
-  s.setTextDatum(textdatum_t::middle_center);
-  s.setTextColor(color);
-  if (!sp) {
-    s.drawString(buf, cx, cy);
-    return;
-  }
-  *sp = 0;
-  s.drawString(buf, cx, cy - 13);
-  s.drawString(sp + 1, cx, cy + 13);
-}
 
 // Перерисовать виджет, если показ изменился
 template <typename Draw>
@@ -115,7 +74,7 @@ static CarState carState(const sig::DashState& st, uint32_t now) {
   CarState cs;
   cs.doorFL = part(st.door_open, now);  // 0x620 — водительская дверь (левый руль)
   cs.brake = part(st.brake, now);
-  // Остальные двери и пятая дверь в шине пока не найдены (docs/can_ids.md)
+  // Остальные двери, пятая дверь и свет в шине пока не найдены (docs/can_ids.md)
   if (s_demo) {
     cs.doorFL = (s_demo == 1 || s_demo == 5) ? Part::Open : Part::Closed;
     cs.doorFR = s_demo == 2 ? Part::Open : Part::Closed;
@@ -125,157 +84,157 @@ static CarState carState(const sig::DashState& st, uint32_t now) {
   return cs;
 }
 
-static void rpmText(uint32_t k, char* buf, size_t n) {
-  if (k == kStaleKey) snprintf(buf, n, "--");
-  else snprintf(buf, n, "%lu", (unsigned long)k);
+// ---------------- Общие элементы ----------------
+
+static void drawCarWidget(const CarState& cs) {
+  const CarPose pose = carPose(cs);
+  update(s_car, cs.key() ^ (uint32_t)pose << 24, [&](LGFX_Sprite& s, uint32_t) {
+    int w, h;
+    carSize(pose, CarSize::Mid, w, h);
+    drawCar(s, cs, pose, CarSize::Mid, (s.height() - h) / 2);
+  });
 }
 
-static uint32_t rpmKey(const sig::DashState& st, uint32_t now) {
-  return st.rpm.fresh(now) ? st.rpm.v : kStaleKey;
+// Плашки света ДХО · БЛИЖ · ДАЛЬН · ПТФ · СТОП: горит — залита цветом, выключено — тёмная,
+// нет данных — тёмная с еле видной подписью
+static void drawLights(Widget& wd, const CarState& cs) {
+  const Part parts[5] = {cs.drl, cs.low, cs.high, cs.fog, cs.brake};
+  uint32_t key = 0;
+  for (int i = 0; i < 5; i++) key |= (uint32_t)parts[i] << (i * 2);
+  update(wd, key, [&](LGFX_Sprite& s, uint32_t) {
+    static const char* const kNames[5] = {"ДХО", "БЛИЖ", "ДАЛЬН", "ПТФ", "СТОП"};
+    static const uint16_t kOn[5] = {lgfx::color565(0xD6, 0xE8, 0xFF), lgfx::color565(0xFF, 0xF0, 0xC8),
+                                    TFT_WHITE, lgfx::color565(0xFF, 0xD2, 0x4A), theme::kBad};
+    constexpr int kW = 50, kGap = 6, kH = 20;
+    const int x0 = (s.width() - (5 * kW + 4 * kGap)) / 2;
+    for (int i = 0; i < 5; i++) {
+      const int x = x0 + i * (kW + kGap);
+      uint16_t fg;
+      if (parts[i] == Part::Open) {
+        s.fillRoundRect(x, 1, kW, kH, 5, kOn[i]);
+        fg = i == 4 ? TFT_WHITE : TFT_BLACK;
+      } else {
+        s.fillRoundRect(x, 1, kW, kH, 5, theme::kOff);
+        s.drawRoundRect(x, 1, kW, kH, 5, theme::kLine);
+        fg = parts[i] == Part::Closed ? theme::kNoData : theme::kVeryDim;
+      }
+      text(s, kNames[i], x + kW / 2, 1 + kH / 2 + 1, fg, theme::fontSmallBold());
+    }
+  });
 }
 
-static uint32_t coolantKey(const sig::DashState& st, uint32_t now) {
-  return st.coolant_c.fresh(now) ? (uint32_t)(st.coolant_c.v + 1000) : kStaleKey;
+// ОЖ: с шины (0x600), если нет — из OBD PID 0x05. kStaleKey — нет данных.
+static uint32_t coolantKey(const sig::DashState& st, const obd::Data& od, uint32_t now) {
+  if (st.coolant_c.fresh(now)) return (uint32_t)(st.coolant_c.v + 1000);
+  if (od.fresh(0x05, now)) return (uint32_t)(od.A(0x05) - 40 + 1000);
+  return kStaleKey;
 }
 
-// Ячейка ОЖ: рамка, подпись сверху, значение; перегрев — вся ячейка красная
-static void coolantCell(LGFX_Sprite& s, uint32_t k, int labelY, const lgfx::IFont* font, int valueY) {
+static uint16_t coolantColor(int c) {
+  return c < sig::kCoolantColdC ? theme::kInfo : c > sig::kCoolantHotC ? theme::kBad : theme::kOk;
+}
+
+// Подпись сверху, значение под ней; перегрев ОЖ — вся ячейка красная (крупно и контрастно)
+static void labeled(LGFX_Sprite& s, const char* label, const char* value, uint16_t color, int labelY, int valueY,
+                    bool alarm = false) {
   const int cx = s.width() / 2;
-  if (k == kStaleKey) {
-    s.drawRoundRect(0, 0, s.width(), s.height(), 8, kFrameColor);
-    cyrText(s, "ОЖ °C", cx, labelY, s.width() - 8, kDimColor);
-    bigText(s, font, 1, "--", cx, valueY, kDimColor);
-    return;
-  }
-  int c = (int)k - 1000;
-  uint16_t fg = c < sig::kCoolantColdC ? kColdColor : TFT_WHITE;
-  if (c > sig::kCoolantHotC) {
-    s.fillRoundRect(0, 0, s.width(), s.height(), 8, TFT_RED);
-    fg = TFT_WHITE;
-  } else {
-    s.drawRoundRect(0, 0, s.width(), s.height(), 8, kFrameColor);
-  }
-  cyrText(s, "ОЖ °C", cx, labelY, s.width() - 8, fg);
-  char buf[8];
-  snprintf(buf, sizeof(buf), "%d", c);
-  bigText(s, font, 1, buf, cx, valueY, fg);
+  if (alarm) s.fillRoundRect(2, 0, s.width() - 4, s.height(), 8, theme::kBad);
+  text(s, label, cx, labelY, alarm ? TFT_WHITE : theme::kLabel, theme::fontSmallBold());
+  text(s, value, cx, valueY, alarm ? TFT_WHITE : color, theme::fontBig());
+}
+
+static void coolantCell(Widget& wd, uint32_t key, int labelY, int valueY) {
+  update(wd, key, [&](LGFX_Sprite& s, uint32_t k) {
+    if (k == kStaleKey) {
+      labeled(s, "ОЖ", "--", theme::kNoData, labelY, valueY);
+      return;
+    }
+    const int c = (int)k - 1000;
+    char buf[12];
+    snprintf(buf, sizeof(buf), "%d °C", c);
+    labeled(s, "ОЖ", buf, coolantColor(c), labelY, valueY, c > sig::kCoolantHotC);
+  });
 }
 
 // ---------------- Парковка ----------------
 
-static void drawPark(const sig::DashState& st, uint32_t now) {
+static void drawPark(const sig::DashState& st, const obd::Data& od, uint32_t now) {
   const CarState cs = carState(st, now);
-  const CarPose pose = carPose(cs);
-  update(s_park, cs.key(), [&](LGFX_Sprite& s, uint32_t) {
-    int w, h;
-    carSize(pose, CarSize::Big, w, h);
-    drawCar(s, cs, pose, CarSize::Big, s.height() - h);
-    const char* alert = carAlert(cs);
+  drawCarWidget(cs);
+
+  const char* alert = carAlert(cs);
+  update(s_alert, alert ? (uint32_t)(uintptr_t)alert : 0, [&](LGFX_Sprite& s, uint32_t) {
     if (!alert) return;
-    if (carPoseWide(pose)) {
-      // Вид сбоку во всю ширину — подпись над крышей
-      s.setFont(kCyrFont);
-      s.setTextSize(1);
-      s.setTextDatum(textdatum_t::top_center);
-      s.setTextColor(TFT_RED);
-      s.drawString(alert, s.width() / 2, 0);
-    } else {
-      // Вид сзади по центру — подпись слева
-      twoLines(s, alert, (s.width() - w) / 4, s.height() / 2, TFT_RED);
+    constexpr int kW = 180;
+    const int x = (s.width() - kW) / 2;
+    s.fillRoundRect(x, 2, kW, 28, 6, theme::kBadFill);
+    s.drawRoundRect(x, 2, kW, 28, 6, theme::kBad);
+    text(s, alert, s.width() / 2, 17, theme::kText, theme::fontSmallBold());
+  });
+
+  drawLights(s_lightsPark, cs);
+  coolantCell(s_coolPark, coolantKey(st, od, now), 12, 38);
+
+  // Бортсеть: только из OBD (PID 0x42), в шине напряжения нет
+  const uint32_t vKey = od.fresh(0x42, now) ? (uint32_t)od.AB(0x42) / 100 : kStaleKey;
+  const bool running = st.rpm.fresh(now) && st.rpm.v > 400;
+  update(s_volt, vKey ^ (running ? 0x40000000u : 0), [&](LGFX_Sprite& s, uint32_t) {
+    if (vKey == kStaleKey) {
+      labeled(s, "БОРТСЕТЬ", "--", theme::kNoData, 12, 38);
+      return;
     }
+    const float v = vKey / 10.0f;
+    const uint16_t c = running ? (v < 12.5f || v > 15.5f ? theme::kBad : v < 13.0f || v > 15.0f ? theme::kWarn : theme::kOk)
+                               : (v < 12.0f ? theme::kBad : v < 12.4f ? theme::kWarn : theme::kOk);
+    char buf[12];
+    snprintf(buf, sizeof(buf), "%.1f В", v);
+    labeled(s, "БОРТСЕТЬ", buf, c, 12, 38);
   });
 
-  update(s_parkRpm, rpmKey(st, now), [](LGFX_Sprite& s, uint32_t k) {
+  // Ошибки: сохранённые и ожидающие по ответам на сервисы 03 / 07
+  uint16_t codes[16];
+  const bool known = od.engine.haveStored || od.tcu.haveStored;
+  const uint32_t eKey = known ? (uint32_t)obd::allDtc(od, codes, 16) : kStaleKey;
+  update(s_errors, eKey, [&](LGFX_Sprite& s, uint32_t k) {
     char buf[8];
-    rpmText(k, buf, sizeof(buf));
-    s.drawRoundRect(0, 0, s.width(), s.height(), 8, kFrameColor);
-    bigText(s, &fonts::Font8, 1, buf, 112, s.height() / 2, k == kStaleKey ? kDimColor : TFT_WHITE);
-    cyrText(s, "об/мин", 250, s.height() / 2, 90, kDimColor);
-  });
-
-  update(s_parkCoolant, coolantKey(st, now), [](LGFX_Sprite& s, uint32_t k) {
-    coolantCell(s, k, 16, &fonts::DejaVu40, 56);
+    snprintf(buf, sizeof(buf), "%lu", (unsigned long)k);
+    if (k == kStaleKey) labeled(s, "ОШИБКИ", "--", theme::kNoData, 12, 38);
+    else if (k == 0) labeled(s, "ОШИБКИ", "нет", theme::kOk, 12, 38);
+    else labeled(s, "ОШИБКИ", buf, theme::kBad, 12, 38);
   });
 }
 
 // ---------------- Движение ----------------
 
-static void drawDriveCar(const sig::DashState& st, uint32_t now) {
+static void drawDrive(const sig::DashState& st, const obd::Data& od, uint32_t now) {
   const CarState cs = carState(st, now);
-  const CarPose pose = carPose(cs);
-  const bool wide = carPoseWide(pose);
-  if (wide != s_wide) {
-    // Смена раскладки полосы: очистить, всё на ней перерисовать
-    s_wide = wide;
-    tft.fillRect(0, 40, 376, 136, TFT_BLACK);
-    s_car.drawn = s_carWide.drawn = s_rpm.drawn = false;
-  }
-  const char* alert = carAlert(cs);
-  if (wide) {
-    update(s_carWide, cs.key(), [&](LGFX_Sprite& s, uint32_t) {
-      int w, h;
-      carSize(pose, CarSize::Small, w, h);
-      drawCar(s, cs, pose, CarSize::Small, s.height() - h);
-      s.setFont(kCyrFont);
-      s.setTextSize(1);
-      s.setTextDatum(textdatum_t::top_center);
-      s.setTextColor(TFT_RED);
-      if (alert) s.drawString(alert, s.width() / 2, 0);
-    });
-  } else {
-    update(s_car, cs.key(), [&](LGFX_Sprite& s, uint32_t) {
-      int w, h;
-      carSize(pose, CarSize::Small, w, h);
-      drawCar(s, cs, pose, CarSize::Small, (s.height() - h) / 2);
-    });
-  }
-  // Под машиной: подпись открытой пятой двери (в узком виде) и тормоз
-  const uint32_t labelKey = (uint32_t)cs.brake | (!wide && alert ? 4u : 0u);
-  update(s_carLabel, labelKey, [&](LGFX_Sprite& s, uint32_t) {
-    const int cx = s.width() / 2;
-    if (!wide && alert) twoLines(s, alert, cx, 28, TFT_RED);
-    const int y = s.height() - 40;
-    if (cs.brake == Part::Open) {
-      s.fillRoundRect(4, y, s.width() - 8, 36, 8, TFT_RED);
-      cyrText(s, "ТОРМОЗ", cx, y + 18, s.width() - 16, TFT_WHITE);
-    } else {
-      s.drawRoundRect(4, y, s.width() - 8, 36, 8, kFrameColor);
-      cyrText(s, "ТОРМОЗ", cx, y + 18, s.width() - 16, kDimColor);
-    }
-  });
-}
+  drawCarWidget(cs);
+  drawLights(s_lightsDrive, cs);
 
-static void drawRpm(const sig::DashState& st, uint32_t now) {
-  update(s_rpm, rpmKey(st, now), [](LGFX_Sprite& s, uint32_t k) {
-    const int cx = s.width() / 2;
+  const uint32_t rKey = st.rpm.fresh(now) ? st.rpm.v : kStaleKey;
+  update(s_rpm, rKey, [](LGFX_Sprite& s, uint32_t k) {
     char buf[8];
-    rpmText(k, buf, sizeof(buf));
-    bigText(s, &fonts::Font8, 1, buf, cx, 50, k == kStaleKey ? kDimColor : TFT_WHITE);
-    cyrText(s, "об/мин", cx, 108, s.width() - 20, kDimColor);
+    if (k == kStaleKey) snprintf(buf, sizeof(buf), "--");
+    else snprintf(buf, sizeof(buf), "%lu", (unsigned long)k);
+    text(s, "ОБОРОТЫ", s.width() / 2, 12, theme::kLabel, theme::fontSmallBold());
+    text(s, buf, s.width() / 2, 46, k == kStaleKey ? theme::kNoData : theme::kText, &fonts::FreeSansBold24pt7b);
   });
-}
 
-// Скорость: сигнал в шине ещё не найден — пока всегда «--»
-static void drawSpeed(const sig::DashState&, uint32_t) {
-  update(s_speed, kStaleKey, [](LGFX_Sprite& s, uint32_t) {
-    const int cx = s.width() / 2;
-    s.drawRoundRect(0, 0, s.width(), s.height(), 8, kFrameColor);
-    cyrText(s, "км/ч", cx, 28, s.width() - 8, kDimColor);
-    bigText(s, &fonts::DejaVu40, 1, "--", cx, 90, kDimColor);
+  // Скорость: в шине ещё не найдена — из OBD (PID 0x0D), если запросы включены
+  const uint32_t sKey = od.fresh(0x0D, now) ? (uint32_t)od.A(0x0D) : kStaleKey;
+  update(s_speed, sKey, [](LGFX_Sprite& s, uint32_t k) {
+    char buf[16];
+    if (k == kStaleKey) snprintf(buf, sizeof(buf), "--");
+    else snprintf(buf, sizeof(buf), "%lu км/ч", (unsigned long)k);
+    labeled(s, "СКОРОСТЬ", buf, k == kStaleKey ? theme::kNoData : theme::kText, 8, 28);
   });
-}
 
-static void drawCoolant(const sig::DashState& st, uint32_t now) {
-  update(s_coolant, coolantKey(st, now),
-         [](LGFX_Sprite& s, uint32_t k) { coolantCell(s, k, 28, &fonts::DejaVu40, 90); });
-}
+  coolantCell(s_coolDrive, coolantKey(st, od, now), 8, 28);
 
-static void drawSelector(const sig::DashState& st, uint32_t now) {
-  // Unknown при свежих кадрах — код не из таблицы (3/2/1 не проверены) или
-  // с момента старта были только 0x08: показываем «?»
-  uint32_t key = st.selector.fresh(now) ? (uint32_t)st.selector.v : kStaleKey;
-  if (s_demo >= 4) key = (uint32_t)sig::Selector::D;
-  update(s_selector, key, [](LGFX_Sprite& s, uint32_t k) {
+  // Unknown при свежих кадрах — код не из таблицы (3/2/1 не проверены): «?»
+  uint32_t gKey = st.selector.fresh(now) ? (uint32_t)st.selector.v : kStaleKey;
+  if (s_demo >= 4) gKey = (uint32_t)sig::Selector::D;
+  update(s_gear, gKey, [](LGFX_Sprite& s, uint32_t k) {
     const char* txt = "--";
     if (k != kStaleKey) {
       switch ((sig::Selector)k) {
@@ -286,10 +245,8 @@ static void drawSelector(const sig::DashState& st, uint32_t now) {
         case sig::Selector::Unknown: txt = "?"; break;
       }
     }
-    uint16_t fg = k == kStaleKey ? kDimColor : TFT_WHITE;
-    s.drawRoundRect(4, 0, s.width() - 8, s.height(), 8, k == kStaleKey ? kFrameColor : fg);
-    bigText(s, &fonts::DejaVu72, k == kStaleKey ? 0.7f : 1.5f, txt, s.width() / 2,
-            s.height() / 2, fg);
+    text(s, "ПЕРЕДАЧА", s.width() / 2, 12, theme::kLabel, theme::fontSmallBold());
+    text(s, txt, s.width() / 2, 64, k == kStaleKey ? theme::kNoData : theme::kText, &fonts::DejaVu72);
   });
 }
 
@@ -309,44 +266,41 @@ void dashBegin() {
 
 void dashEnter() {
   tft.fillScreen(TFT_BLACK);
-  badgeInvalidate();
+  topBarInvalidate();
   for (Widget* wd : kWidgets) wd->drawn = false;
   s_layout = Layout::None;
 }
 
 void dashLoop(input::Event ev) {
   static uint32_t lastDraw;
-  uint32_t now = millis();
+  const uint32_t now = millis();
   bool force = false;
   if (cfg::kCarDemo && ev == input::Event::Enter) {
     s_demo = (s_demo + 1) % kDemoSteps;
     force = true;
   }
-  // Сверху справа — пульт в монетнице: «ПУЛЬТ» и значок последнего нажатия
-  badgeLoop(276, 2, 200, 34);
   // Первый проход после dashEnter() — сразу, дальше не чаще kRefreshMs
-  if (!force && s_layout != Layout::None && now - lastDraw < kRefreshMs) return;
-  lastDraw = now;
-
-  sig::DashState st = canbus::dash();
-  const Layout want = parked(st, now) ? Layout::Park : Layout::Drive;
-  if (want != s_layout) {
-    // Смена раскладки: всё ниже плашки пульта очистить и перерисовать
-    s_layout = want;
-    s_wide = false;
-    tft.fillRect(0, 36, 480, 284, TFT_BLACK);
-    for (Widget* wd : kWidgets) wd->drawn = false;
+  if (force || s_layout == Layout::None || now - lastDraw >= kRefreshMs) {
+    lastDraw = now;
+    const sig::DashState st = canbus::dash();
+    const obd::Data& od = obdData();
+    const Layout want = parked(st, now) ? Layout::Park : Layout::Drive;
+    if (want != s_layout) {
+      // Смена раскладки: всё ниже верхней строки очистить и перерисовать
+      s_layout = want;
+      tft.fillRect(0, kTopBarH, 480, 320 - kTopBarH, TFT_BLACK);
+      for (Widget* wd : kWidgets) wd->drawn = false;
+      if (want == Layout::Drive) {
+        tft.drawFastHLine(0, 213, 480, theme::kLine);
+        tft.drawFastVLine(300, 220, 96, theme::kLine);
+      } else {
+        tft.drawFastHLine(0, 261, 480, theme::kLine);
+      }
+    }
+    if (s_layout == Layout::Park) drawPark(st, od, now);
+    else drawDrive(st, od, now);
   }
-
-  if (s_layout == Layout::Park) {
-    drawPark(st, now);
-    return;
-  }
-  drawDriveCar(st, now);
-  if (!s_wide) drawRpm(st, now);  // при открытой боковой двери место оборотов занято видом сбоку
-  drawSpeed(st, now);
-  drawCoolant(st, now);
-  drawSelector(st, now);
+  topBar(s_layout == Layout::Drive ? "ПРИБОРКА" : "ПАРКОВКА");
 }
 
 }  // namespace ui

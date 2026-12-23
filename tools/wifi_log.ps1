@@ -99,6 +99,10 @@ try {
         $sessions++
         $tcp.ReceiveTimeout = 5000
         $stream = $tcp.GetStream()
+        # Часы P1: местное время в секундах от 1970 (у P1 нет своего источника времени)
+        $local = [long]((Get-Date) - (Get-Date -Date "1970-01-01")).TotalSeconds
+        $cmd = $enc.GetBytes("time $local`n")
+        $stream.Write($cmd, 0, $cmd.Length)
         $note = "# wifi_log connect {0} session {1} pc_time {2:o}`n" -f $Ip, $sessions, (Get-Date)
         $writer.Write($note)
         Write-Host $note.TrimEnd() -ForegroundColor Green

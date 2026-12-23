@@ -20,6 +20,24 @@ size_t s_used;
 bool s_reading;  // клиент подключён: не вытеснять, а отбрасывать новое
 Stats s_stats;
 WiFiServer* s_server;
+void (*s_onLine)(const char*);  // строки от клиента (команды «time ...»)
+char s_in[64];
+size_t s_inLen;
+
+// Принять строки от клиента: команды из tools/wifi_log.ps1
+void readCommands(WiFiClient& client) {
+  while (client.available() > 0) {
+    int c = client.read();
+    if (c < 0) break;
+    if (c == '\n' || c == '\r') {
+      s_in[s_inLen] = 0;
+      if (s_inLen && s_onLine) s_onLine(s_in);
+      s_inLen = 0;
+    } else if (s_inLen < sizeof(s_in) - 1) {
+      s_in[s_inLen++] = (char)c;
+    }
+  }
+}
 
 // Вытеснить старое до конца строки, чтобы клиент не получил обрывок
 void dropOldest(size_t need) {
@@ -86,6 +104,7 @@ void txTask(void*) {
       client.write((const uint8_t*)hello, n);
       Serial.print(hello);
     }
+    readCommands(client);
     size_t n = peek(chunk, sizeof(chunk));
     if (n == 0) {
       vTaskDelay(pdMS_TO_TICKS(20));
@@ -141,6 +160,8 @@ void write(const char* s, size_t n) {
   s_used += n;
   xSemaphoreGive(s_lock);
 }
+
+void onLine(void (*handler)(const char* line)) { s_onLine = handler; }
 
 Stats stats() {
   if (!s_lock) return Stats{};
